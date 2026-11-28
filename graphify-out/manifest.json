@@ -12,9 +12,9 @@
     "semantic_hash": ""
   },
   "CLAUDE.md": {
-    "mtime": 1795711587.457087,
-    "seen": 1795711595.128281,
-    "ast_hash": "72ae37a13da3be0fb9f0de9417f270ee",
+    "mtime": 1795870944.074255,
+    "seen": 1795871001.168406,
+    "ast_hash": "7d33fca5eca3fa1409ba7e32dab51406",
     "semantic_hash": ""
   },
   "docs/SPEC.md": {
@@ -546,15 +546,15 @@
     "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1795736556.025206,
-    "seen": 1795736850.253432,
-    "ast_hash": "2a4b0462338275f3aa17dd2fcb1e3f9f",
+    "mtime": 1795870936.426369,
+    "seen": 1795871001.168407,
+    "ast_hash": "446e62c164c761e0d7fc0b1ef52f9808",
     "semantic_hash": ""
   },
   "docs/ARCHITECTURE.md": {
-    "mtime": 1795714184.888007,
-    "seen": 1795714186.770968,
-    "ast_hash": "7b5136409e6451240652db291976bc04",
+    "mtime": 1795870936.425835,
+    "seen": 1795871001.1684082,
+    "ast_hash": "0ebbb108b16bc8ef484a26acc2056970",
     "semantic_hash": ""
   },
   "scripts/nexus-start.sh": {
@@ -621,6 +621,12 @@
     "mtime": 1795868729.850127,
     "seen": 1795870889.3385012,
     "ast_hash": "5b6bc727adf210afc327552ed116e1a9",
+    "semantic_hash": ""
+  },
+  "backend/initdb/01-init.sql": {
+    "mtime": 1795707767.709109,
+    "seen": 1795871001.168332,
+    "ast_hash": "ccecbe1b98ee5f51e1d2e05834478849",
     "semantic_hash": ""
   },
   "frontend/package-lock.json": {
