@@ -1,0 +1,159 @@
+from datetime import datetime, timezone
+from typing import Literal
+
+from fastapi import Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .. import events
+from ..db import get_db
+from ..models import Agent, Project, Task
+from ..services import memory, records
+from .common import get_or_404, page, router, row
+
+r = router("tasks", "tasks")
+Status = Literal["proposed", "backlog", "todo", "in_progress", "blocked", "done", "cancelled", "rejected"]
+Priority = Literal["low", "medium", "high", "critical"]
+
+
+class TaskIn(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    description: str = ""
+    status: Status = "todo"
+    priority: Priority = "medium"
+    due_date: datetime | None = None
+    project_id: int | None = None
+    assigned_agent_id: int | None = None
+    parent_id: int | None = None
+    depends_on: list[int] = []
+    notes: str = ""
+    context: str = ""
+
+
+class TaskPatch(BaseModel):
+    title: str | None = Field(None, min_length=1, max_length=300)
+    description: str | None = None
+    status: Status | None = None
+    priority: Priority | None = None
+    due_date: datetime | None = None
+    project_id: int | None = None
+    assigned_agent_id: int | None = None
+    parent_id: int | None = None
+    depends_on: list[int] | None = None
+    progress: int | None = Field(None, ge=0, le=100)
+    notes: str | None = None
+    context: str | None = None
+
+
+def _validate_refs(db: Session, data: dict, task_id: int | None = None) -> None:
+    if data.get("project_id"):
+        get_or_404(db, Project, data["project_id"])
+    if data.get("assigned_agent_id"):
+        get_or_404(db, Agent, data["assigned_agent_id"])
+    for dep in data.get("depends_on") or []:
+        if dep == task_id:
+            raise HTTPException(400, "A task cannot depend on itself")
+        get_or_404(db, Task, dep)
+    if data.get("parent_id") and data["parent_id"] == task_id:
+        raise HTTPException(400, "A task cannot be its own parent")
+
+
+def apply_task_update(db: Session, t: Task, data: dict, actor: str) -> Task:
+    """Shared by the API and the update_task agent tool so history and side effects match."""
+    changes = {k: v for k, v in data.items() if getattr(t, k) != v}
+    for k, v in changes.items():
+        setattr(t, k, v)
+    if "status" in changes:
+        if t.status == "done":
+            t.completed_at, t.progress = datetime.now(timezone.utc), 100
+            memory.record_episode(db, f"Completed task: {t.title}", f"{t.title}\n{t.description}\nNotes: {t.notes}",
+                                  project_id=t.project_id, source_type="task", source_id=t.id, actor=actor)
+        elif t.completed_at:
+            t.completed_at = None
+    if changes:
+        t.history = [*t.history, {"at": datetime.now(timezone.utc).isoformat(), "by": actor,
+                                  "changes": {k: str(v) for k, v in changes.items()}}]
+        records.sync(db, t)
+        events.log(db, "task.updated", f"Task updated: {t.title}" + (f" → {t.status}" if "status" in changes else ""),
+                   entity_type="task", entity_id=t.id, actor=actor)
+    return t
+
+
+@r.get("")
+def list_tasks(status: str | None = None, project_id: int | None = None, priority: str | None = None,
+               assigned_agent_id: int | None = None, parent_id: int | None = None, q: str | None = None, sort: str = "updated",
+               limit: int = 100, offset: int = 0, db: Session = Depends(get_db)):
+    from sqlalchemy import case
+    prio = case({"critical": 0, "high": 1, "medium": 2, "low": 3}, value=Task.priority, else_=4)
+    order = {"priority": (prio, Task.due_date.asc().nulls_last()), "due": (Task.due_date.asc().nulls_last(),),
+             "created": (Task.created_at.desc(),), "title": (Task.title,)}.get(sort, (Task.updated_at.desc(),))
+    s = select(Task).order_by(*order)
+    for col, val in ((Task.status, status), (Task.project_id, project_id), (Task.priority, priority),
+                     (Task.assigned_agent_id, assigned_agent_id), (Task.parent_id, parent_id)):
+        if val is not None:
+            s = s.where(col == val)
+    if q:
+        s = s.where(Task.title.ilike(f"%{q}%"))
+    items, total = page(db, s, limit, offset)
+    return {"items": [row(t) for t in items], "total": total}
+
+
+@r.post("")
+def create(body: TaskIn, db: Session = Depends(get_db)):
+    data = body.model_dump()
+    _validate_refs(db, data)
+    t = Task(**data, history=[{"at": datetime.now(timezone.utc).isoformat(), "by": "user", "event": "created"}])
+    db.add(t)
+    records.sync(db, t)
+    events.log(db, "task.created", f"Task created: {t.title}", entity_type="task", entity_id=t.id)
+    db.commit()
+    return row(t)
+
+
+@r.get("/{tid}")
+def detail(tid: int, db: Session = Depends(get_db)):
+    t = get_or_404(db, Task, tid)
+    subs = db.scalars(select(Task).where(Task.parent_id == tid))
+    deps = db.scalars(select(Task).where(Task.id.in_(t.depends_on or [0])))
+    return row(t, subtasks=[row(s) for s in subs], dependencies=[row(d) for d in deps])
+
+
+@r.patch("/{tid}")
+def update(tid: int, body: TaskPatch, db: Session = Depends(get_db)):
+    t = get_or_404(db, Task, tid)
+    data = body.model_dump(exclude_unset=True)
+    _validate_refs(db, data, tid)
+    apply_task_update(db, t, data, "user")
+    db.commit()
+    return row(t)
+
+
+@r.post("/{tid}/approve")
+def approve(tid: int, db: Session = Depends(get_db)):
+    t = get_or_404(db, Task, tid)
+    if t.status != "proposed":
+        raise HTTPException(400, "Task is not awaiting approval")
+    apply_task_update(db, t, {"status": "todo"}, "user")
+    db.commit()
+    return row(t)
+
+
+@r.post("/{tid}/reject")
+def reject(tid: int, db: Session = Depends(get_db)):
+    t = get_or_404(db, Task, tid)
+    if t.status != "proposed":
+        raise HTTPException(400, "Task is not awaiting approval")
+    apply_task_update(db, t, {"status": "rejected"}, "user")
+    db.commit()
+    return row(t)
+
+
+@r.delete("/{tid}")
+def delete(tid: int, db: Session = Depends(get_db)):
+    t = get_or_404(db, Task, tid)
+    records.drop(db, "task", tid)
+    events.log(db, "task.deleted", f"Task deleted: {t.title}", entity_type="task", entity_id=tid)
+    db.delete(t)
+    db.commit()
+    return {"ok": True}

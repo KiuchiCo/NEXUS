@@ -1,0 +1,5 @@
+CREATE DATABASE nexus_test;
+\c nexus
+CREATE EXTENSION IF NOT EXISTS vector;
+\c nexus_test
+CREATE EXTENSION IF NOT EXISTS vector;

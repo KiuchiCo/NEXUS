@@ -1,0 +1,114 @@
+# NEXUS — Intelligence & Memory OS
+
+NEXUS is a personal multi-agent intelligence platform with one shared, persistent brain. Projects, tasks,
+decisions, documents, conversations and memories live in PostgreSQL + pgvector, are mirrored into a runtime
+knowledge graph, and are retrieved (semantic + full-text + graph) into the context of eleven configurable
+agents. A Graphify codebase graph maps the NEXUS source itself for development sessions and the Coding Agent.
+
+![stack](https://img.shields.io/badge/FastAPI-Postgres%20%2B%20pgvector-8b5cf6) ![ui](https://img.shields.io/badge/React%2019-Vite%20%2B%20Tailwind%204-8b5cf6)
+
+## Quick start
+
+Prerequisites: Docker, [uv](https://docs.astral.sh/uv/), Node 20+, and optionally [Ollama](https://ollama.com) for local models.
+
+```bash
+docker compose up -d db                       # PostgreSQL 17 + pgvector on 127.0.0.1:5433
+cp .env.example .env                          # then set NEXUS_SECRET_KEY to a long random string
+```
+
+```bash
+cd backend && uv sync && uv run alembic upgrade head
+```
+
+```bash
+cd backend && uv run uvicorn nexus.main:app --port 8000 --timeout-graceful-shutdown 3
+```
+
+```bash
+cd frontend && npm install && npm run dev     # http://localhost:5173 (proxies /api to :8000)
+```
+
+Open http://localhost:5173 and create the owner account. For local AI with no API key:
+
+```bash
+ollama pull qwen2.5:7b && ollama pull nomic-embed-text
+```
+
+NEXUS registers a running Ollama automatically on first start. Production build: `npm run build` in
+`frontend/`; the API then serves `frontend/dist` on port 8000.
+
+## Run NEXUS as an app (no dev servers)
+
+`scripts/nexus-start.sh` starts the database, applies migrations, rebuilds the interface when it changed, and serves
+everything at **http://localhost:8000**. To start it automatically at login (and restart it if it crashes):
+
+```bash
+cp scripts/com.nexus.app.plist ~/Library/LaunchAgents/ && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.nexus.app.plist
+```
+
+Then open http://localhost:8000 once and install it as an app:
+- **Chrome / Edge / Arc:** ⋮ menu → *Cast, save and share* → *Install page as app…* (or the install icon in the address bar).
+- **Safari:** File → *Add to Dock*.
+
+NEXUS then opens from the Dock or Launchpad in its own window. Logs: `~/Library/Logs/nexus.log`.
+Stop it with `launchctl bootout gui/$(id -u)/com.nexus.app` (do this before running the dev servers, which also use port 8000).
+
+## Environment variables (`.env`, prefix `NEXUS_`)
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `NEXUS_SECRET_KEY` | generated on first start | Signs sessions and encrypts stored credentials. If unset, NEXUS writes a random one to `.env`. Changing it invalidates stored API keys. |
+| `NEXUS_DATABASE_URL` | `postgresql+psycopg://nexus:nexus@127.0.0.1:5433/nexus` | Database |
+| `NEXUS_EMBEDDING_BACKEND` | `ollama` | `ollama` (semantic, local) or `hash` (lexical, offline) |
+| `NEXUS_OLLAMA_URL` / `NEXUS_OLLAMA_EMBED_MODEL` | `http://127.0.0.1:11434` / `nomic-embed-text` | Local embeddings (768 dimensions) |
+| `NEXUS_FILES_ROOTS` | `~/Documents` | Folders the Files integration may import from |
+| `NEXUS_CORS_ORIGINS` | localhost:5173 | Allowed browser origins |
+| `NEXUS_MAX_UPLOAD_MB` | 20 | Upload limit |
+| `POSTGRES_PASSWORD` | `nexus` | docker compose database password |
+
+AI provider keys (Anthropic, OpenAI, Google, OpenAI-compatible) are entered in **Settings → AI providers**,
+encrypted at rest and never returned to the browser.
+
+## What's inside
+
+| Module | What it does |
+|---|---|
+| Home | First-run “Start here” guide, then a live dashboard: command bar with inline grounded answers, metrics, knowledge-graph preview, agent activity, system health, activity, projects, review queue |
+| Ask NEXUS | Sessions with agents, live step traces, context inspection, insights (risks, gaps, conflicts, related projects), memory extraction |
+| Memory | Layers (episodic / semantic / procedural / project), custom categories, provenance, version history, related memories, linking, bulk actions, consolidation (duplicates, conflicts, outdated) |
+| Knowledge Graph | Interactive Cytoscape graph of runtime knowledge **and** the Graphify codebase graph; filters, search, neighbourhood expansion, path finding, manual relationships |
+| Projects / Tasks / Decisions / Documents | Persistent project context, Kanban + list (backlog → completed), decision log with alternatives and consequences, document ingestion (PDF, DOCX, text, code) with chunked semantic search, summaries and memory extraction |
+| Agents | 11 agents (Orchestrator, Research, Memory, Coding, Planning, Data, Integration, Project, Analyst, Execution, Security), per-agent model, tools, permissions, project and memory scope; runs with full traces |
+| Automations | Templates plus manual / scheduled / event triggers, conditions, actions (tasks, memory, agents, tools, integrations, project updates, Graphify updates) with approval gates |
+| Connections | GitHub, Notion, Google Drive, Google Calendar, Slack, IMAP email, local files; MCP servers; tool registry with approval toggles |
+| Settings | Providers and routing, memory and retrieval, agent limits, Graphify, privacy, access tokens for external agents, notifications, data export, system health |
+
+## External agents (MCP)
+
+Create a token in **Settings → Security & access**, then connect, for example from Claude Code (the UI shows
+the exact command):
+
+```bash
+claude mcp add nexus --env NEXUS_MCP_TOKEN=nxs_… --env PYTHONPATH=/path/to/NEXUS/backend -- /path/to/NEXUS/backend/.venv/bin/python -m nexus.mcp_server
+```
+
+Tools: `search_memory`, `get_memory`, `create_memory`, `update_memory`, `search_graph`, `graph_relationships`,
+`project_context`, `list_decisions`, `list_tasks`, `create_task`, `update_task`, `search_documents`,
+`get_document`, `codebase_query`. Every call checks the token's scopes; writes are attributed and queued for review.
+
+## Tests
+
+```bash
+cd backend && uv run pytest          # 60 tests against the real Postgres/pgvector test database (nexus_test)
+```
+
+```bash
+cd frontend && npx vitest run && npx tsc -b
+```
+
+## Documentation
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — architecture, database, memory, retrieval, agents, security, integrations, limitations
+- [GRAPHIFY_GUIDE.md](GRAPHIFY_GUIDE.md) — Graphify installation, update pipeline, queries and the development workflow
+- [CLAUDE.md](CLAUDE.md) — rules for AI coding sessions in this repository
+- API reference: http://localhost:8000/docs (OpenAPI)

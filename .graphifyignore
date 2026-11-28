@@ -1,0 +1,13 @@
+# Never index secrets or generated/vendor content
+.env
+.env.*
+*.pem
+*.key
+secrets/
+backend/data/
+backend/.venv/
+frontend/node_modules/
+frontend/dist/
+**/__pycache__/
+*.sqlite
+*.db

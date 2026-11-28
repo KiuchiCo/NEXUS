@@ -1,0 +1,234 @@
+import { useEffect, useState } from 'react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Bot, Pause, Play, Plus, Shield, Square, Trash2, Wrench } from 'lucide-react'
+import { api } from '../lib/api'
+import { ago, datetime, md } from '../lib/format'
+import { Badge, Button, Card, Confirm, cx, Dialog, ErrorState, Field, Input, Loading, Meta, PageHeader, SectionTitle, Select,
+  StatusBadge, Tabs, Textarea, useToast } from '../components/ui'
+
+export default function Agents() {
+  const q = useQuery({ queryKey: ['agents'], queryFn: () => api.get('/agents') })
+  const runs = useQuery({ queryKey: ['runs', 'recent'], queryFn: () => api.get('/agents/runs', { top_level: true, limit: 12 }) })
+  const [creating, setCreating] = useState(false)
+  const [params, setParams] = useSearchParams()
+  useEffect(() => { if (params.get('new')) { setCreating(true); setParams({}, { replace: true }) } }, [params, setParams])
+  return (
+    <>
+      <PageHeader eyebrow="AI" title="Agents" description="Agents are AI assistants with a speciality: research, planning, memory, projects and more. You don't have to pick one. When you ask NEXUS something, the Orchestrator hands it to the right specialist. Open an agent to give it a job directly or to see what it has done."
+        actions={<Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>New agent</Button>} />
+      {q.isLoading ? <Loading /> : q.isError ? <ErrorState error={q.error} retry={() => q.refetch()} /> : (
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {q.data.map((a: any) => (
+            <Link key={a.id} to={`/agents/${a.id}`} className="group">
+              <Card className="h-full transition-colors group-hover:border-line-strong">
+                <div className="mb-3 flex items-start gap-3">
+                  <span className={cx('flex size-9 shrink-0 items-center justify-center rounded-md', a.slug === 'orchestrator' ? 'bg-ink text-[#C9A27A]' : 'bg-accent-soft text-accent-ink')}>
+                    {a.slug === 'security' ? <Shield className="size-4" /> : <Bot className="size-4" />}</span>
+                  <div className="min-w-0 flex-1"><div className="font-semibold text-[18px] leading-tight group-hover:text-accent">{a.name}</div><div className="text-[12.5px] text-muted">{a.role}</div></div>
+                  {a.status !== 'active' && <StatusBadge status={a.status} />}
+                </div>
+                <p className="line-clamp-2 min-h-[2.6em] text-[13px] text-ink-2">{a.description}</p>
+                <div className="mt-4 grid grid-cols-3 gap-2 border-t border-line pt-3 text-[12px]">
+                  <div><div className="text-muted">Runs</div><div className="font-medium tabular-nums">{a.stats.runs}</div></div>
+                  <div><div className="text-muted">Success</div><div className="font-medium tabular-nums">{a.stats.runs ? `${a.stats.success_rate}%` : '—'}</div></div>
+                  <div><div className="text-muted">Tools</div><div className="font-medium tabular-nums">{a.tools.length}</div></div>
+                </div>
+                <div className="mt-2 flex flex-wrap gap-1">{a.is_system && <Badge>system</Badge>}{a.model && <Badge tone="blue">{a.model}</Badge>}{a.project_ids.length > 0 && <Badge tone="amber">{a.project_ids.length} projects only</Badge>}</div>
+              </Card>
+            </Link>
+          ))}
+        </div>
+      )}
+      <SectionTitle className="mt-10">Recent runs</SectionTitle>
+      <RunsTable runs={runs.data?.items} />
+      {creating && <AgentEditor agent={{}} onClose={() => setCreating(false)} />}
+    </>
+  )
+}
+
+function RunsTable({ runs, onOpen }: { runs?: any[]; onOpen?: (id: number) => void }) {
+  const nav = useNavigate()
+  if (!runs) return <Loading />
+  if (!runs.length) return <p className="text-[13px] text-muted">No runs yet.</p>
+  return (
+    <Card pad={false}><table className="w-full text-[13px]">
+      <thead><tr className="border-b border-line text-left text-[12px] text-muted"><th className="px-5 py-2.5 font-medium">Request</th><th className="hidden px-3 font-medium md:table-cell">Agent</th><th className="hidden px-3 font-medium md:table-cell">Model</th><th className="px-3 font-medium">Status</th><th className="px-5 text-right font-medium">When</th></tr></thead>
+      <tbody className="divide-y divide-line">{runs.map(r => (
+        <tr key={r.id} className="cursor-pointer hover:bg-sunken/40" onClick={() => onOpen ? onOpen(r.id) : nav(`/agents/${r.agent_id}?run=${r.id}`)}>
+          <td className="max-w-0 px-5 py-2.5"><div className="truncate">{r.input}</div>{r.parent_run_id && <div className="text-[11.5px] text-muted">delegated from run #{r.parent_run_id}</div>}</td>
+          <td className="hidden px-3 md:table-cell">{r.agent_name}</td><td className="hidden px-3 text-muted md:table-cell">{r.model ?? '—'}</td>
+          <td className="px-3"><StatusBadge status={r.status} /></td><td className="px-5 text-right text-muted">{ago(r.created_at)}</td>
+        </tr>))}</tbody>
+    </table></Card>
+  )
+}
+
+export function AgentDetail() {
+  const { id } = useParams()
+  const aid = Number(id)
+  const [params, setParams] = useSearchParams()
+  const runId = params.get('run')
+  const [tab, setTab] = useState<'overview' | 'runs' | 'config'>(runId ? 'runs' : 'overview')
+  const [task, setTask] = useState('')
+  const [confirm, setConfirm] = useState(false)
+  const qc = useQueryClient()
+  const nav = useNavigate()
+  const toast = useToast()
+  const q = useQuery({ queryKey: ['agents', aid], queryFn: () => api.get(`/agents/${aid}`) })
+  const runs = useQuery({ queryKey: ['runs', 'agent', aid], queryFn: () => api.get('/agents/runs', { agent_id: aid, limit: 50 }) })
+  const providers = useQuery({ queryKey: ['providers'], queryFn: () => api.get('/providers') })
+  const run = useMutation({ mutationFn: () => api.post(`/agents/${aid}/run`, { input: task }), onSuccess: r => { setTask(''); setTab('runs'); setParams({ run: String(r.id) }) }, onError: (e: Error) => toast(e.message, 'error') })
+  const patch = useMutation({ mutationFn: (b: any) => api.patch(`/agents/${aid}`, b), onSuccess: () => qc.invalidateQueries({ queryKey: ['agents'] }), onError: (e: Error) => toast(e.message, 'error') })
+  const del = useMutation({ mutationFn: () => api.del(`/agents/${aid}`), onSuccess: () => { toast('Agent deleted'); qc.invalidateQueries({ queryKey: ['agents'] }); nav('/agents') } })
+  if (q.isLoading) return <Loading />
+  if (q.isError) return <ErrorState error={q.error} />
+  const a = q.data
+  const prov = providers.data?.find((p: any) => p.id === a.provider_id)
+  return (
+    <>
+      <PageHeader eyebrow={<Link to="/agents" className="hover:underline">Agents</Link> as any} title={a.name} description={a.description}
+        actions={<>
+          <Button icon={a.status === 'active' ? <Pause className="size-4" /> : <Play className="size-4" />} onClick={() => patch.mutate({ status: a.status === 'active' ? 'paused' : 'active' })}>{a.status === 'active' ? 'Pause' : 'Resume'}</Button>
+          {!a.is_system && <Button variant="ghost" icon={<Trash2 className="size-4" />} onClick={() => setConfirm(true)}>Delete</Button>}</>} />
+      <Tabs value={tab} onChange={t => { setTab(t); if (t !== 'runs') setParams({}) }} tabs={[{ id: 'overview', label: 'Overview' }, { id: 'runs', label: 'Runs', count: runs.data?.total }, { id: 'config', label: 'Configuration' }]} />
+      {tab === 'overview' && (
+        <div className="grid gap-6 lg:grid-cols-3">
+          <div className="space-y-6 lg:col-span-2">
+            <Card><SectionTitle>Give {a.name} a task</SectionTitle>
+              <Textarea rows={3} value={task} onChange={e => setTask(e.target.value)} placeholder={`e.g. ${a.slug === 'research' ? 'Research what we know about our competitors' : a.slug === 'project' ? 'Review all active projects and list risks' : 'What should I focus on this week?'}`} />
+              <div className="mt-3 flex justify-end"><Button variant="primary" disabled={!task.trim() || a.status !== 'active'} loading={run.isPending} onClick={() => run.mutate()} icon={<Play className="size-3.5" />}>Run</Button></div>
+            </Card>
+            <Card><SectionTitle>Instructions</SectionTitle><p className="whitespace-pre-wrap text-[13.5px] text-ink-2">{a.instructions || '—'}</p></Card>
+          </div>
+          <div className="space-y-6">
+            <Card><SectionTitle>Performance</SectionTitle>
+              <Meta items={[['Runs', a.stats.runs], ['Completed', a.stats.completed], ['Failed', a.stats.failed], ['Success rate', a.stats.runs ? `${a.stats.success_rate}%` : '—'], ['Tokens', a.stats.tokens.toLocaleString()]]} /></Card>
+            <Card><SectionTitle>Access</SectionTitle>
+              <Meta items={[['Model', `${prov?.name ?? 'Default provider'} · ${a.model ?? 'routed'}`], ['Max steps', a.max_steps], ['Projects', a.project_ids.length ? `${a.project_ids.length} only` : 'All'],
+                ['Memory', a.memory_layers.length ? a.memory_layers.join(', ') : 'All layers']]} />
+              <div className="mt-3 flex flex-wrap gap-1">{a.permissions.map((p: string) => <Badge key={p} tone="green">{p}</Badge>)}</div>
+            </Card>
+          </div>
+        </div>
+      )}
+      {tab === 'runs' && (runId ? <RunDetail id={+runId} onBack={() => setParams({})} /> : <RunsTable runs={runs.data?.items} onOpen={rid => setParams({ run: String(rid) })} />)}
+      {tab === 'config' && <AgentEditor agent={a} inline />}
+      <Confirm open={confirm} onClose={() => setConfirm(false)} onConfirm={() => del.mutate()} loading={del.isPending} title="Delete agent?">Its run history is deleted too. System agents cannot be deleted.</Confirm>
+    </>
+  )
+}
+
+function RunDetail({ id, onBack }: { id: number; onBack: () => void }) {
+  const q = useQuery({ queryKey: ['run', id], queryFn: () => api.get(`/agents/runs/${id}`), refetchInterval: q => ['queued', 'running'].includes(q.state.data?.status) ? 1500 : false })
+  const toast = useToast()
+  const cancel = useMutation({ mutationFn: () => api.post(`/agents/runs/${id}/cancel`), onSuccess: () => toast('Cancelling') })
+  if (q.isLoading) return <Loading />
+  if (q.isError) return <ErrorState error={q.error} />
+  const r = q.data
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center gap-3"><Button size="sm" variant="ghost" onClick={onBack}>← All runs</Button><StatusBadge status={r.status} />
+        <span className="text-[12.5px] text-muted">Run #{r.id} · {r.provider_name ?? '—'} · {r.model ?? '—'} · {(r.tokens_in + r.tokens_out).toLocaleString()} tokens · {datetime(r.created_at)}</span>
+        {['queued', 'running'].includes(r.status) && <Button size="sm" variant="danger" className="ml-auto" icon={<Square className="size-3" />} onClick={() => cancel.mutate()}>Cancel</Button>}</div>
+      <Card><SectionTitle>Request</SectionTitle><p className="whitespace-pre-wrap text-[14px]">{r.input}</p></Card>
+      {r.error && <ErrorState error={r.error} />}
+      {r.output && <Card><SectionTitle>Result</SectionTitle><div className="prose-nexus text-[14px]" dangerouslySetInnerHTML={{ __html: md(r.output) }} /></Card>}
+      <Card><SectionTitle>Execution trace</SectionTitle>
+        <ol className="space-y-3 border-l border-line pl-5">
+          {r.steps.map((s: any, i: number) => (
+            <li key={i} className="relative text-[13px]">
+              <span className={cx('absolute -left-[25px] top-1 size-2 rounded-full ring-4 ring-surface', s.type === 'tool' ? 'bg-accent' : s.type === 'context' ? 'bg-info' : 'bg-ink')} />
+              <div className="text-[11.5px] text-muted">{datetime(s.at)} · {s.type}</div>
+              {s.type === 'context' && <div>Assembled context: {s.hits} sources, {s.preferences} preferences, {s.graph_edges} graph links{s.withheld ? `, ${s.withheld} withheld` : ''} → {s.provider}/{s.model}</div>}
+              {s.type === 'model' && <div>{s.tool_calls?.length ? <>Requested {s.tool_calls.map((t: any) => <code key={t.name} className="mx-0.5 rounded bg-sunken px-1 text-[12px]">{t.name}({JSON.stringify(t.args).slice(0, 80)})</code>)}</> : 'Produced final answer'}{s.text && s.tool_calls?.length > 0 && <div className="mt-1 text-muted">{s.text.slice(0, 300)}</div>}</div>}
+              {s.type === 'tool' && <div><Wrench className="mr-1 inline size-3 text-accent" /><span className="font-medium">{s.name}</span><pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap rounded bg-sunken p-2 text-[11.5px] text-ink-2">{s.result}</pre></div>}
+            </li>
+          ))}
+        </ol>
+      </Card>
+      {r.children.length > 0 && <Card><SectionTitle>Delegated runs</SectionTitle><ul className="space-y-2">{r.children.map((c: any) => (
+        <li key={c.id} className="text-[13px]"><div className="flex items-center gap-2"><span className="font-medium">{c.agent_name}</span><StatusBadge status={c.status} /></div><div className="text-muted">{c.input}</div>{c.output && <div className="mt-1 line-clamp-3 text-ink-2">{c.output}</div>}</li>))}</ul></Card>}
+      {r.tool_executions.length > 0 && <Card><SectionTitle>Tool audit log</SectionTitle><ul className="divide-y divide-line text-[12.5px]">{r.tool_executions.map((t: any) => (
+        <li key={t.id} className="flex items-center gap-3 py-2"><span className="font-mono">{t.tool_name}</span><StatusBadge status={t.status} /><span className="text-muted">{t.duration_ms} ms</span>{t.error && <span className="truncate text-bad">{t.error}</span>}</li>))}</ul></Card>}
+    </div>
+  )
+}
+
+export function AgentEditor({ agent, inline, onClose }: { agent: any; inline?: boolean; onClose?: () => void }) {
+  const isNew = !agent.id
+  const meta = useQuery({ queryKey: ['agents', 'meta'], queryFn: () => api.get('/agents/meta') })
+  const providers = useQuery({ queryKey: ['providers'], queryFn: () => api.get('/providers') })
+  const projects = useQuery({ queryKey: ['projects'], queryFn: () => api.get('/projects') })
+  const [f, setF] = useState<any>({ name: '', description: '', role: '', instructions: '', system_prompt: '', style: '', provider_id: '', model: '', tools: ['search_knowledge'],
+    permissions: ['memory.read'], project_ids: [], memory_layers: [], max_steps: 6, ...agent })
+  const qc = useQueryClient()
+  const nav = useNavigate()
+  const toast = useToast()
+  const save = useMutation({
+    mutationFn: () => {
+      const body = { name: f.name, description: f.description, role: f.role, instructions: f.instructions, system_prompt: f.system_prompt, style: f.style,
+        provider_id: f.provider_id ? +f.provider_id : null, model: f.model || null, tools: f.tools, permissions: f.permissions, project_ids: f.project_ids,
+        memory_layers: f.memory_layers, max_steps: +f.max_steps }
+      return isNew ? api.post('/agents', body) : api.patch(`/agents/${agent.id}`, body)
+    },
+    onSuccess: a => { toast(isNew ? 'Agent created' : 'Agent saved'); qc.invalidateQueries({ queryKey: ['agents'] }); onClose?.(); if (isNew) nav(`/agents/${a.id}`) },
+    onError: (e: Error) => toast(e.message, 'error'),
+  })
+  const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value })
+  const toggle = (k: string, v: any) => setF({ ...f, [k]: f[k].includes(v) ? f[k].filter((x: any) => x !== v) : [...f[k], v] })
+  const prov = providers.data?.find((p: any) => String(p.id) === String(f.provider_id))
+  const missingPerm = (meta.data?.tools ?? []).filter((t: any) => f.tools.includes(t.name) && t.permission && !f.permissions.includes(t.permission))
+
+  const body = (
+    <div className="space-y-8">
+      <section className="grid gap-4 md:grid-cols-2">
+        <Field label="Name"><Input value={f.name} onChange={set('name')} /></Field>
+        <Field label="Role"><Input value={f.role} onChange={set('role')} placeholder="e.g. Finance analyst" /></Field>
+        <Field label="Description" className="md:col-span-2"><Input value={f.description} onChange={set('description')} /></Field>
+        <Field label="Instructions" className="md:col-span-2" hint="What this agent does and how. Shared rules about grounding and secrets are always added."><Textarea rows={5} value={f.instructions} onChange={set('instructions')} /></Field>
+        <Field label="System prompt" className="md:col-span-2" hint="Optional identity line; defaults to “You are {name}, {role}.”"><Textarea rows={2} value={f.system_prompt} onChange={set('system_prompt')} /></Field>
+        <Field label="Communication style" className="md:col-span-2"><Input value={f.style} onChange={set('style')} placeholder="e.g. Concise, bullet points, British English" /></Field>
+      </section>
+      <section className="grid gap-4 md:grid-cols-3">
+        <Field label="Provider" hint="Empty uses routing rules / default provider."><Select value={f.provider_id ?? ''} onChange={set('provider_id')}><option value="">Default</option>{providers.data?.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select></Field>
+        <Field label="Model"><Input list="agent-models" value={f.model ?? ''} onChange={set('model')} placeholder="Provider default" />
+          <datalist id="agent-models">{(prov?.models ?? []).map((m: string) => <option key={m} value={m} />)}</datalist></Field>
+        <Field label="Max steps" hint="Model ↔ tool iterations per run."><Input type="number" min={1} max={20} value={f.max_steps} onChange={set('max_steps')} /></Field>
+      </section>
+      <section>
+        <SectionTitle>Permissions</SectionTitle>
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {Object.entries(meta.data?.permissions ?? {}).map(([k, label]: any) => (
+            <label key={k} className="flex cursor-pointer items-center gap-2 rounded-md border border-line px-3 py-2 text-[13px] hover:bg-sunken/50">
+              <input type="checkbox" className="accent-[#8b5cf6]" checked={f.permissions.includes(k)} onChange={() => toggle('permissions', k)} />
+              <span className="flex-1">{label}</span><code className="text-[10.5px] text-muted">{k}</code></label>
+          ))}
+        </div>
+      </section>
+      <section>
+        <SectionTitle>Tools</SectionTitle>
+        {missingPerm.length > 0 && <div className="mb-3 rounded-md bg-amber-soft px-3 py-2 text-[12.5px] text-amber">These tools will be unavailable until the matching permission is granted: {missingPerm.map((t: any) => t.name).join(', ')}</div>}
+        <div className="grid gap-2 md:grid-cols-2">
+          {meta.data?.tools.filter((t: any) => t.enabled).map((t: any) => (
+            <label key={t.name} className="flex cursor-pointer items-start gap-2.5 rounded-md border border-line px-3 py-2 hover:bg-sunken/50">
+              <input type="checkbox" className="mt-1 accent-[#8b5cf6]" checked={f.tools.includes(t.name)} onChange={() => toggle('tools', t.name)} />
+              <span className="min-w-0"><span className="flex items-center gap-1.5 font-mono text-[12.5px]">{t.name}{t.consequential && <Badge tone="amber">approval</Badge>}{t.provider !== 'builtin' && <Badge tone="blue">MCP</Badge>}</span>
+                <span className="line-clamp-2 block text-[12px] text-muted">{t.description}</span></span>
+            </label>
+          ))}
+        </div>
+      </section>
+      <section className="grid gap-6 md:grid-cols-2">
+        <div><SectionTitle>Project access</SectionTitle><p className="-mt-1 mb-2 text-[12px] text-muted">None selected = all projects.</p>
+          <div className="space-y-1">{projects.data?.map((p: any) => <label key={p.id} className="flex items-center gap-2 text-[13px]"><input type="checkbox" className="accent-[#8b5cf6]" checked={f.project_ids.includes(p.id)} onChange={() => toggle('project_ids', p.id)} />{p.name}</label>)}
+            {!projects.data?.length && <p className="text-[12.5px] text-muted">No projects yet.</p>}</div></div>
+        <div><SectionTitle>Memory layers</SectionTitle><p className="-mt-1 mb-2 text-[12px] text-muted">None selected = all layers.</p>
+          <div className="space-y-1">{meta.data?.memory_layers.map((l: string) => <label key={l} className="flex items-center gap-2 text-[13px] capitalize"><input type="checkbox" className="accent-[#8b5cf6]" checked={f.memory_layers.includes(l)} onChange={() => toggle('memory_layers', l)} />{l}</label>)}</div></div>
+      </section>
+    </div>
+  )
+  const actions = <Button variant="primary" disabled={!f.name.trim()} loading={save.isPending} onClick={() => save.mutate()}>{isNew ? 'Create agent' : 'Save configuration'}</Button>
+  if (inline) return <Card>{body}<div className="mt-6 flex justify-end border-t border-line pt-4">{actions}</div></Card>
+  return <Dialog open onClose={onClose!} title="New agent" wide footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button>{actions}</>}>{body}</Dialog>
+}

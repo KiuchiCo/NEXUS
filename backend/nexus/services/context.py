@@ -1,0 +1,98 @@
+"""Context assembly: decide what an agent sees before it runs. Relevance-ranked, permission-
+filtered, privacy-filtered for external providers, and capped to a character budget."""
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..models import Agent, Decision, Document, Memory, Project, Task
+from . import graph, indexing, settings_svc
+
+PERMISSIONS = {
+    "memory.read": "Read memories", "memory.write": "Propose / write memories",
+    "documents.read": "Read documents", "documents.write": "Create documents",
+    "projects.read": "Read project context", "tasks.create": "Create tasks", "tasks.edit": "Edit tasks",
+    "decisions.write": "Record decisions", "graph.write": "Create graph relationships",
+    "integrations.use": "Use connected integrations", "tools.external": "Use external / MCP tools",
+    "agents.delegate": "Delegate to other agents", "code.read": "Query the codebase graph (Graphify)",
+}
+
+
+def _allowed_project(agent: Agent | None, pid: int | None) -> bool:
+    return not agent or not agent.project_ids or pid is None or pid in agent.project_ids
+
+
+def assemble(db: Session, request: str, *, agent: Agent | None = None, project_id: int | None = None,
+             external: bool = True, conversation_id: int | None = None) -> dict:
+    cfg = settings_svc.get(db, "retrieval")
+    privacy = settings_svc.get(db, "privacy")
+    perms = set(agent.permissions) if agent else set(PERMISSIONS)
+    exclude = ["sensitive"] if external and not privacy["send_sensitive_to_external"] else []
+    types = [t for t, p in [("memory", "memory.read"), ("document", "documents.read"), ("decision", "projects.read"),
+                            ("task", "projects.read"), ("project", "projects.read"), ("conversation", "memory.read")]
+             if p in perms]
+    pkg: dict = {"request": request, "external_provider": external, "excluded_privacy": exclude,
+                 "preferences": [], "hits": [], "project": None, "graph": [], "withheld": 0}
+
+    if "memory.read" in perms:
+        q = select(Memory).where(Memory.status == "active", Memory.type.in_(["preference", "instruction"]))
+        if exclude:
+            q = q.where(Memory.privacy.not_in(exclude))
+        prefs = db.scalars(q.order_by(Memory.pinned.desc(), Memory.importance.desc()).limit(6))
+        pkg["preferences"] = [{"id": m.id, "title": m.title, "content": m.content} for m in prefs]
+
+    skip = [("conversation", conversation_id)] if conversation_id else None
+    hits = indexing.search(db, request, types=types, limit=cfg["limit"] * 2, exclude_privacy=exclude, exclude_refs=skip) if types else []
+    doc_ids = [h["ref_id"] for h in hits if h["ref_type"] == "document"]
+    docs = {d.id: d for d in db.scalars(select(Document).where(Document.id.in_(doc_ids)))} if doc_ids else {}
+    layers = set(agent.memory_layers) if agent and agent.memory_layers else None
+    mem_ids = [h["ref_id"] for h in hits if h["ref_type"] == "memory"]
+    mem_layer = dict(db.execute(select(Memory.id, Memory.layer).where(Memory.id.in_(mem_ids))).all()) if mem_ids else {}
+    pref_ids = {p["id"] for p in pkg["preferences"]}
+    for h in hits:
+        if not _allowed_project(agent, h["project_id"]):
+            pkg["withheld"] += 1
+            continue
+        if h["ref_type"] == "document" and external and h["ref_id"] in docs and not docs[h["ref_id"]].allow_ai:
+            pkg["withheld"] += 1  # user has not cleared this document for external AI providers
+            continue
+        if h["ref_type"] == "memory" and (h["ref_id"] in pref_ids or (layers and mem_layer.get(h["ref_id"]) not in layers)):
+            continue
+        pkg["hits"].append(h)
+        if len(pkg["hits"]) >= cfg["limit"]:
+            break
+
+    if project_id and "projects.read" in perms and _allowed_project(agent, project_id):
+        p = db.get(Project, project_id)
+        if p:
+            tasks = db.scalars(select(Task).where(Task.project_id == p.id, Task.status.in_(["todo", "in_progress", "blocked"]))
+                               .order_by(Task.priority.desc()).limit(8))
+            decs = db.scalars(select(Decision).where(Decision.project_id == p.id).order_by(Decision.decided_at.desc()).limit(5))
+            pkg["project"] = {"id": p.id, "name": p.name, "status": p.status, "description": p.description,
+                              "objectives": p.objectives, "open_tasks": [f"#{t.id} [{t.status}/{t.priority}] {t.title}" for t in tasks],
+                              "recent_decisions": [f"{d.title}: {d.decision}" for d in decs]}
+
+    # One hop of graph context around the top hits: what each is connected to.
+    starts = [n.id for h in pkg["hits"][:4] if (n := graph.node_for(db, h["ref_type"], h["ref_id"]))]
+    if starts and cfg["graph_depth"] > 0:
+        nodes, edges = graph.neighborhood(db, starts, depth=cfg["graph_depth"], limit=40)
+        label = {n.id: f"{n.kind}:{n.label}" for n in nodes}
+        pkg["graph"] = [f"{label[e.source_id]} -{e.rel}-> {label[e.target_id]}" for e in edges[:25]]
+    return pkg
+
+
+def render(pkg: dict, budget: int) -> str:
+    parts: list[str] = []
+    if pkg["preferences"]:
+        parts.append("## User preferences & standing instructions\n" + "\n".join(f"- {p['title']}: {p['content']}" for p in pkg["preferences"]))
+    if pkg["project"]:
+        p = pkg["project"]
+        parts.append(f"## Active project: {p['name']} ({p['status']})\n{p['description']}\n"
+                     + "".join(f"- Objective: {o}\n" for o in p["objectives"])
+                     + "Open tasks:\n" + "\n".join(f"- {t}" for t in p["open_tasks"])
+                     + "\nRecent decisions:\n" + "\n".join(f"- {d}" for d in p["recent_decisions"]))
+    if pkg["hits"]:
+        parts.append("## Relevant knowledge (cite as [type#id])\n" + "\n".join(
+            f"[{h['ref_type']}#{h['ref_id']}] {h['title']}: {h['snippet']}" for h in pkg["hits"]))
+    if pkg["graph"]:
+        parts.append("## Knowledge graph connections\n" + "\n".join(f"- {g}" for g in pkg["graph"]))
+    text = "\n\n".join(parts) or "(No stored knowledge matched this request.)"
+    return text if len(text) <= budget else text[:budget] + "\n…(context truncated to budget)"

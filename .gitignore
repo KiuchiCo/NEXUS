@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+backend/.venv/
+backend/data/
+**/__pycache__/
+.pytest_cache/
+frontend/node_modules/
+frontend/dist/
+graphify-out/cache/
+graphify-out/memory/
+.DS_Store

@@ -1,0 +1,318 @@
+import { useEffect, useRef, useState } from 'react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { BookmarkPlus, ChevronDown, Eye, Loader2, MessageSquarePlus, Send, Sparkles, Square, Trash2, Wrench } from 'lucide-react'
+import { api } from '../lib/api'
+import { Elapsed, progressText } from './Home'
+import { ago, hrefFor, md } from '../lib/format'
+import { Badge, Button, cx, Dialog, EmptyState, Field, IconButton, Input, Loading, Select, StatusBadge, Toggle, useToast } from '../components/ui'
+
+export default function Intelligence() {
+  const { id } = useParams()
+  const [params, setParams] = useSearchParams()
+  const nav = useNavigate()
+  const qc = useQueryClient()
+  const toast = useToast()
+  const convs = useQuery({ queryKey: ['conversations'], queryFn: () => api.get('/ai/conversations') })
+  const create = useMutation({
+    mutationFn: () => api.post('/ai/conversations', {}),
+    onSuccess: c => { qc.invalidateQueries({ queryKey: ['conversations'] }); nav(`/intelligence/${c.id}`) },
+  })
+  const pending = useRef(false)
+
+  // ?ask=… from Home / palette: open a fresh session and send it once.
+  useEffect(() => {
+    const ask = params.get('ask')
+    if (!ask || pending.current) return
+    pending.current = true
+    api.post('/ai/conversations', {}).then(async c => {
+      await api.post(`/ai/conversations/${c.id}/messages`, { content: ask })
+      qc.invalidateQueries({ queryKey: ['conversations'] })
+      setParams({})
+      nav(`/intelligence/${c.id}`, { replace: true })
+    }).catch(e => toast(e.message, 'error')).finally(() => { pending.current = false })
+  }, [params, nav, qc, setParams, toast])
+
+  return (
+    <div className="-mt-4 -mb-10 grid h-[calc(100vh-4rem)] grid-cols-1 md:grid-cols-[250px_1fr] md:-mx-8">
+      <aside className="hidden flex-col border-r border-line md:flex">
+        <div className="flex items-center justify-between px-4 pb-2 pt-6">
+          <h2 className="font-semibold text-[18px]">Sessions</h2>
+          <IconButton label="New session" onClick={() => create.mutate()}><MessageSquarePlus className="size-4" /></IconButton>
+        </div>
+        <div className="flex-1 overflow-y-auto px-2 pb-4">
+          {convs.isLoading && <Loading />}
+          {convs.data?.map((c: any) => (
+            <Link key={c.id} to={`/intelligence/${c.id}`}
+              className={cx('block rounded-md px-2.5 py-2 text-[13px]', String(c.id) === id ? 'bg-surface ring-1 ring-line' : 'hover:bg-sunken')}>
+              <div className="truncate text-ink">{c.title}</div>
+              <div className="flex items-center gap-1.5 text-[11.5px] text-muted">{ago(c.updated_at)}{!c.retain && <Badge>transient</Badge>}</div>
+            </Link>
+          ))}
+          {convs.data?.length === 0 && <p className="px-2.5 py-3 text-[12.5px] text-muted">No sessions yet.</p>}
+        </div>
+      </aside>
+      <section className="flex min-h-0 flex-col">
+        {id ? <Conversation key={id} id={+id} /> : (
+          <div className="flex-1 overflow-y-auto p-8">
+            <div className="mx-auto max-w-4xl">
+              <div className="flex flex-wrap items-end justify-between gap-4">
+                <div><div className="mb-1 text-[11.5px] font-medium uppercase tracking-[0.12em] text-accent-ink">Ask NEXUS</div>
+                  <h1 className="text-[32px]">What NEXUS has noticed</h1>
+                  <p className="mt-1 max-w-xl text-[13.5px] text-muted">Insights computed from your stored projects, tasks, memories, decisions and graph. Every item links to the records it rests on.</p></div>
+                <Button variant="primary" loading={create.isPending} onClick={() => create.mutate()} icon={<MessageSquarePlus className="size-4" />}>New session</Button>
+              </div>
+              <Insights />
+            </div>
+          </div>
+        )}
+      </section>
+    </div>
+  )
+}
+
+const SUGGESTIONS = ['What do you know about my current projects?', 'Summarise recent decisions and their rationale',
+  'Which tasks are blocked or overdue, and what should I do first?', 'What have I told you about my preferences?']
+
+function Conversation({ id }: { id: number }) {
+  const qc = useQueryClient()
+  const nav = useNavigate()
+  const toast = useToast()
+  const conv = useQuery({ queryKey: ['conversation', id], queryFn: () => api.get(`/ai/conversations/${id}`),
+    refetchInterval: q => (q.state.data?.active_runs?.length ? 2000 : false) })
+  const agents = useQuery({ queryKey: ['agents'], queryFn: () => api.get('/agents') })
+  const projects = useQuery({ queryKey: ['projects'], queryFn: () => api.get('/projects') })
+  const [text, setText] = useState('')
+  const [agentId, setAgentId] = useState<string>('')
+  const [preview, setPreview] = useState(false)
+  const bottom = useRef<HTMLDivElement>(null)
+
+  const send = useMutation({
+    mutationFn: (content: string) => api.post(`/ai/conversations/${id}/messages`, { content, agent_id: agentId ? +agentId : undefined }),
+    onSuccess: () => { setText(''); qc.invalidateQueries({ queryKey: ['conversation', id] }); qc.invalidateQueries({ queryKey: ['conversations'] }) },
+    onError: (e: Error) => toast(e.message, 'error'),
+  })
+  const patch = useMutation({
+    mutationFn: (body: any) => api.patch(`/ai/conversations/${id}`, body),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['conversation', id] }); qc.invalidateQueries({ queryKey: ['conversations'] }) },
+  })
+  const del = useMutation({ mutationFn: () => api.del(`/ai/conversations/${id}`), onSuccess: () => { qc.invalidateQueries({ queryKey: ['conversations'] }); nav('/intelligence') } })
+  const extract = useMutation({ mutationFn: () => api.post(`/ai/conversations/${id}/extract`), onSuccess: r => toast(r.memories.length ? `${r.memories.length} memories extracted and queued for review` : 'Nothing durable to remember in this session'), onError: (e: Error) => toast(e.message, 'error') })
+  const cancel = useMutation({ mutationFn: (rid: number) => api.post(`/agents/runs/${rid}/cancel`), onSuccess: () => toast('Run cancelled') })
+
+  const msgs = conv.data?.messages ?? []
+  const active = conv.data?.active_runs ?? []
+  useEffect(() => { bottom.current?.scrollIntoView({ behavior: 'smooth' }) }, [msgs.length, active.length])
+
+  if (conv.isLoading) return <Loading />
+  if (conv.isError) return <div className="p-8"><EmptyState title="Session not found" action={<Button onClick={() => nav('/intelligence')}>Back</Button>} /></div>
+  const c = conv.data
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-3 border-b border-line px-6 py-3">
+        <h1 className="min-w-0 flex-1 truncate font-semibold text-[19px]">{c.title}</h1>
+        <Select className="h-8 w-48 text-[12.5px]" value={c.project_id ?? ''} onChange={e => patch.mutate({ project_id: e.target.value ? +e.target.value : null })} aria-label="Project context">
+          <option value="">No project context</option>
+          {projects.data?.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </Select>
+        <div title="Transient sessions are not indexed into memory and can be purged in Settings → Data">
+          <Toggle checked={c.retain} onChange={v => patch.mutate({ retain: v })} label="Retain" />
+        </div>
+        <Button size="sm" variant="ghost" loading={extract.isPending} disabled={!msgs.length} onClick={() => extract.mutate()}>Extract memories</Button>
+        <IconButton label="Delete session" onClick={() => del.mutate()}><Trash2 className="size-4" /></IconButton>
+      </div>
+
+      <div className="flex-1 overflow-y-auto px-6 py-6">
+        <div className="mx-auto max-w-3xl space-y-6">
+          {!msgs.length && !active.length && (
+            <div className="py-10 text-center">
+              <p className="mb-4 font-semibold text-[20px] text-ink-2">What would you like to know?</p>
+              <div className="mx-auto grid max-w-xl gap-2 sm:grid-cols-2">
+                {SUGGESTIONS.map(s => (
+                  <button key={s} onClick={() => send.mutate(s)} className="rounded-md border border-line bg-surface px-3 py-2.5 text-left text-[13px] text-ink-2 hover:border-accent/40 hover:text-ink">{s}</button>
+                ))}
+              </div>
+            </div>
+          )}
+          {msgs.map((m: any) => <MessageView key={m.id} m={m} convId={id} agents={agents.data ?? []} />)}
+          {active.map((r: any) => <LiveRun key={r.id} runId={r.id} onCancel={() => cancel.mutate(r.id)} />)}
+          <div ref={bottom} />
+        </div>
+      </div>
+
+      <form className="border-t border-line bg-canvas px-6 py-4" onSubmit={e => { e.preventDefault(); if (text.trim()) send.mutate(text) }}>
+        <div className="mx-auto max-w-3xl">
+          <div className="rounded-lg border border-line bg-surface shadow-[var(--shadow-card)] focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/15">
+            <textarea value={text} onChange={e => setText(e.target.value)} rows={2} placeholder="Ask, research, analyse, or give an agent a task…"
+              onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (text.trim()) send.mutate(text) } }}
+              className="block w-full resize-none bg-transparent px-4 pt-3 text-[14px] outline-none placeholder:text-muted/70" />
+            <div className="flex items-center gap-2 px-3 pb-2.5">
+              <Select className="h-8 w-52 text-[12.5px]" value={agentId} onChange={e => setAgentId(e.target.value)} aria-label="Agent">
+                <option value="">NEXUS Orchestrator</option>
+                {agents.data?.filter((a: any) => a.slug !== 'orchestrator' && a.status === 'active').map((a: any) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              </Select>
+              <Button type="button" size="sm" variant="ghost" icon={<Eye className="size-3.5" />} disabled={!text.trim()} onClick={() => setPreview(true)}>Preview context</Button>
+              <Button type="submit" size="sm" variant="primary" className="ml-auto" loading={send.isPending} icon={<Send className="size-3.5" />}>Send</Button>
+            </div>
+          </div>
+          <p className="mt-1.5 text-[11.5px] text-muted">Enter to send · Shift+Enter for a new line · Agents only see memory their permissions allow.</p>
+        </div>
+      </form>
+      {preview && <ContextPreview query={text} agentId={agentId} projectId={c.project_id} onClose={() => setPreview(false)} />}
+    </>
+  )
+}
+
+function MessageView({ m, convId, agents }: { m: any; convId: number; agents: any[] }) {
+  const [open, setOpen] = useState(false)
+  const [remember, setRemember] = useState(false)
+  if (m.role === 'user') {
+    return <div className="flex justify-end"><div className="max-w-[85%] whitespace-pre-wrap rounded-lg bg-ink px-4 py-2.5 text-[14px] text-canvas">{m.content}</div></div>
+  }
+  const r = m.run
+  const agent = agents.find(a => a.id === r?.agent_id)
+  const tools = (r?.steps ?? []).filter((s: any) => s.type === 'tool')
+  return (
+    <div className="group">
+      <div className="mb-1.5 flex items-center gap-2 text-[12px] text-muted">
+        <span className="font-medium text-accent">{agent?.name ?? 'NEXUS'}</span>
+        {r && <span>{r.provider} · {r.model}</span>}
+        {r?.status === 'failed' && <StatusBadge status="failed" />}
+      </div>
+      <div className={cx('prose-nexus text-[14.5px]', r?.status === 'failed' && 'text-bad')} dangerouslySetInnerHTML={{ __html: md(m.content) }} />
+      <div className="mt-2 flex items-center gap-1 opacity-70 transition-opacity group-hover:opacity-100">
+        {r && <Button size="sm" variant="ghost" onClick={() => setOpen(o => !o)} icon={<ChevronDown className={cx('size-3.5 transition-transform', open && 'rotate-180')} />}>
+          {r.context?.hits?.length ?? 0} sources · {tools.length} tool calls · {(r.tokens_in + r.tokens_out).toLocaleString()} tokens
+        </Button>}
+        <Button size="sm" variant="ghost" icon={<BookmarkPlus className="size-3.5" />} onClick={() => setRemember(true)}>Remember</Button>
+      </div>
+      {open && r && <RunTrace run={r} />}
+      {remember && <RememberDialog convId={convId} message={m} onClose={() => setRemember(false)} />}
+    </div>
+  )
+}
+
+function RunTrace({ run }: { run: any }) {
+  const ctx = run.context ?? {}
+  return (
+    <div className="mt-2 space-y-3 rounded-lg border border-line bg-sunken/50 p-4 text-[12.5px]">
+      <div>
+        <div className="mb-1.5 font-medium text-ink">Context used</div>
+        {!ctx.hits?.length && !ctx.preferences?.length && <div className="text-muted">No stored knowledge matched.</div>}
+        <ul className="space-y-1">
+          {ctx.preferences?.map((p: any) => <li key={`p${p.id}`}><Badge tone="violet">preference</Badge> <Link className="hover:text-accent" to={hrefFor('memory', p.id)!}>{p.title}</Link></li>)}
+          {ctx.hits?.map((h: any) => (
+            <li key={`${h.ref_type}${h.ref_id}`} className="flex items-center gap-2">
+              <Badge>{h.ref_type}</Badge>
+              <Link className="truncate hover:text-accent" to={hrefFor(h.ref_type, h.ref_id) ?? '#'}>{h.title}</Link>
+              <span className="ml-auto shrink-0 text-muted">score {h.score}</span>
+            </li>
+          ))}
+        </ul>
+        {ctx.withheld > 0 && <div className="mt-1.5 text-amber">{ctx.withheld} item(s) withheld by permissions or privacy settings.</div>}
+        {ctx.external_provider && ctx.excluded_privacy?.length > 0 && <div className="mt-1 text-muted">Sensitive memories excluded: external provider.</div>}
+      </div>
+      {ctx.graph?.length > 0 && (
+        <div><div className="mb-1 font-medium text-ink">Graph connections</div>
+          <ul className="space-y-0.5 font-mono text-[11.5px] text-ink-2">{ctx.graph.slice(0, 8).map((g: string) => <li key={g}>{g}</li>)}</ul></div>
+      )}
+      <div>
+        <div className="mb-1 font-medium text-ink">Steps</div>
+        <ol className="space-y-1.5">
+          {(run.steps ?? []).filter((s: any) => s.type !== 'context').map((s: any, i: number) => (
+            <li key={i} className="flex gap-2">
+              <span className="w-4 shrink-0 text-muted">{i + 1}</span>
+              {s.type === 'tool' ? <span><Wrench className="mr-1 inline size-3 text-accent" /><span className="font-medium">{s.name}</span> <span className="text-muted">→ {String(s.result).slice(0, 180)}</span></span>
+                : <span>{s.tool_calls?.length ? `Model requested ${s.tool_calls.map((t: any) => t.name).join(', ')}` : 'Model answered'}</span>}
+            </li>
+          ))}
+        </ol>
+      </div>
+      <Link to={`/agents/${run.agent_id}?run=${run.id}`} className="inline-block text-accent hover:underline">Open full run #{run.id}</Link>
+    </div>
+  )
+}
+
+function LiveRun({ runId, onCancel }: { runId: number; onCancel: () => void }) {
+  const run = useQuery({ queryKey: ['run', runId], queryFn: () => api.get(`/agents/runs/${runId}`), refetchInterval: 1500 })
+  const steps = run.data?.steps ?? []
+  const last = steps[steps.length - 1]
+  return (
+    <div className="rounded-lg border border-line bg-surface p-4">
+      <div className="flex items-center gap-2 text-[13px]">
+        <Loader2 className="size-4 animate-spin text-accent" />
+        <span className="font-medium">{run.data?.agent_name ?? 'Agent'}</span>
+        <span className="text-muted" role="status">{progressText(last)} <Elapsed /></span>
+        <Button size="sm" variant="ghost" className="ml-auto" icon={<Square className="size-3" />} onClick={onCancel}>Stop</Button>
+      </div>
+      {run.data?.children?.map((ch: any) => (
+        <div key={ch.id} className="ml-6 mt-2 flex items-center gap-2 text-[12.5px] text-muted">↳ delegated to <span className="text-ink">{ch.agent_name}</span><StatusBadge status={ch.status} /></div>
+      ))}
+    </div>
+  )
+}
+
+function RememberDialog({ convId, message, onClose }: { convId: number; message: any; onClose: () => void }) {
+  const [title, setTitle] = useState(message.content.split('\n')[0].replace(/[#*-]/g, '').trim().slice(0, 120))
+  const [type, setType] = useState('knowledge')
+  const toast = useToast()
+  const qc = useQueryClient()
+  const save = useMutation({
+    mutationFn: () => api.post(`/ai/conversations/${convId}/remember`, { message_id: message.id, title, type }),
+    onSuccess: () => { toast('Saved to memory'); qc.invalidateQueries({ queryKey: ['memories'] }); onClose() },
+    onError: (e: Error) => toast(e.message, 'error'),
+  })
+  return (
+    <Dialog open onClose={onClose} title="Save to durable memory"
+      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" loading={save.isPending} onClick={() => save.mutate()}>Save memory</Button></>}>
+      <div className="space-y-4">
+        <p className="text-[13px] text-muted">Conversations are working memory. Saving promotes this answer to durable memory, with the session recorded as its source.</p>
+        <Field label="Title"><Input value={title} onChange={e => setTitle(e.target.value)} /></Field>
+        <Field label="Type"><Select value={type} onChange={e => setType(e.target.value)}>
+          {['knowledge', 'fact', 'research', 'lesson', 'preference', 'instruction', 'decision'].map(t => <option key={t}>{t}</option>)}
+        </Select></Field>
+        <div className="max-h-40 overflow-y-auto rounded-md bg-sunken p-3 text-[12.5px] text-ink-2">{message.content}</div>
+      </div>
+    </Dialog>
+  )
+}
+
+function ContextPreview({ query, agentId, projectId, onClose }: { query: string; agentId: string; projectId?: number; onClose: () => void }) {
+  const q = useQuery({ queryKey: ['preview', query, agentId, projectId], queryFn: () => api.post('/ai/context-preview', { query, agent_id: agentId ? +agentId : undefined, project_id: projectId }) })
+  return (
+    <Dialog open onClose={onClose} title="What the agent will see" wide>
+      {q.isLoading ? <Loading /> : q.data && (
+        <div className="space-y-3 text-[13px]">
+          <div className="flex flex-wrap gap-2">
+            {q.data.route.error ? <Badge tone="red">{q.data.route.error}</Badge> : <>
+              <Badge tone="blue">{q.data.route.provider}</Badge><Badge>{q.data.route.model}</Badge>
+              <Badge tone={q.data.route.local ? 'green' : 'amber'}>{q.data.route.local ? 'local — data stays on this machine' : 'external provider'}</Badge></>}
+            {q.data.withheld > 0 && <Badge tone="amber">{q.data.withheld} withheld</Badge>}
+          </div>
+          <pre className="max-h-[50vh] overflow-auto whitespace-pre-wrap rounded-md bg-sunken p-4 font-mono text-[12px] leading-relaxed text-ink-2">{q.data.rendered}</pre>
+        </div>
+      )}
+    </Dialog>
+  )
+}
+
+const SEV: Record<string, string> = { high: 'border-bad/40 bg-bad-soft', medium: 'border-amber/35 bg-amber-soft', low: 'border-line bg-raised/60', info: 'border-accent/25 bg-accent-soft/60' }
+
+function Insights() {
+  const q = useQuery({ queryKey: ['insights'], queryFn: () => api.get('/intelligence/insights') })
+  if (q.isLoading) return <Loading label="Analysing your knowledge" />
+  if (q.isError) return <div className="mt-6"><EmptyState title="Insights unavailable">{(q.error as Error).message}</EmptyState></div>
+  if (!q.data.length) return <div className="mt-8"><EmptyState icon={<Sparkles className="size-7" />} title="Nothing stands out">As projects, tasks and memories accumulate, NEXUS will surface risks, gaps, conflicts and connections here.</EmptyState></div>
+  return (
+    <div className="mt-8 grid gap-3 md:grid-cols-2">
+      {q.data.map((i: any, n: number) => (
+        <div key={n} className={cx('rounded-xl border p-4', SEV[i.severity])}>
+          <div className="mb-1 flex items-center gap-2"><Badge tone={i.severity === 'high' ? 'red' : i.severity === 'medium' ? 'amber' : 'violet'}>{i.kind}</Badge><span className="text-[14px] font-semibold">{i.title}</span></div>
+          <p className="text-[13px] text-ink-2">{i.detail}</p>
+          <div className="mt-2 flex flex-wrap gap-1.5">{i.refs.map((r: any, k: number) => r.ref_id ? <Link key={k} to={hrefFor(r.ref_type, r.ref_id) ?? '#'}><Badge>{r.ref_type} · {String(r.title).slice(0, 36)}</Badge></Link> : <Badge key={k}>{r.title}</Badge>)}</div>
+        </div>
+      ))}
+    </div>
+  )
+}

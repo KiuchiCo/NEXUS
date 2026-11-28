@@ -1,0 +1,98 @@
+@import '@fontsource-variable/inter';
+@import '@fontsource/playfair-display/600.css';
+@import '@fontsource/playfair-display/700.css';
+@import 'tailwindcss';
+
+/* NEXUS design tokens — dark intelligence OS: near-black base, electric violet accent,
+   cyan / blue / amber as category colours, thin cool borders, restrained ambient light. */
+@theme {
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-serif: 'Playfair Display', ui-serif, Georgia, serif;
+
+  --color-canvas: #06060b;        /* app background */
+  --color-surface: #0d0d16;       /* panels */
+  --color-raised: #13131f;        /* inputs, nested cards */
+  --color-sunken: #181826;        /* hover rows, wells */
+  --color-line: #20203a;          /* hairline borders */
+  --color-line-strong: #33335a;
+  --color-ink: #f4f3fb;           /* primary text */
+  --color-ink-2: #c3c1d9;         /* secondary text */
+  --color-muted: #8583a3;         /* captions */
+
+  --color-accent: #8b5cf6;        /* electric violet */
+  --color-accent-ink: #c4b5fd;    /* violet text on dark */
+  --color-accent-soft: #8b5cf624;
+  --color-cyan: #22d3ee;
+  --color-blue: #3b82f6;
+  --color-pink: #ec4899;
+  --color-amber: #f5a524;
+  --color-amber-soft: #f5a5241f;
+  --color-ok: #34d399;
+  --color-ok-soft: #34d3991f;
+  --color-bad: #f87171;
+  --color-bad-soft: #f871711f;
+  --color-info: #38bdf8;
+  --color-info-soft: #38bdf81f;
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 14px;
+
+  --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.035), 0 10px 30px -18px rgba(0, 0, 0, 0.9);
+  --shadow-float: 0 24px 60px -20px rgba(0, 0, 0, 0.9), 0 0 0 1px rgba(139, 92, 246, 0.12);
+  --shadow-glow: 0 0 0 1px rgba(139, 92, 246, 0.45), 0 8px 30px -6px rgba(139, 92, 246, 0.45);
+
+  --animate-fade-in: fade-in 160ms ease-out;
+  --animate-rise: rise 220ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  --animate-pulse-soft: pulse-soft 2.4s ease-in-out infinite;
+  @keyframes fade-in { from { opacity: 0 } to { opacity: 1 } }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px) } to { opacity: 1; transform: none } }
+  @keyframes pulse-soft { 0%, 100% { opacity: .55 } 50% { opacity: 1 } }
+}
+
+@layer base {
+  html { background: var(--color-canvas); color: var(--color-ink); color-scheme: dark; -webkit-font-smoothing: antialiased; }
+  body {
+    font-family: var(--font-sans); font-size: 14px; line-height: 1.55;
+    background:
+      radial-gradient(1100px 520px at 78% -12%, rgba(124, 58, 237, 0.16), transparent 62%),
+      radial-gradient(700px 420px at 8% 108%, rgba(56, 189, 248, 0.06), transparent 60%),
+      var(--color-canvas);
+    background-attachment: fixed;
+  }
+  h1 { font-family: var(--font-serif); font-weight: 600; letter-spacing: -0.015em; color: var(--color-ink); }
+  h2, h3 { font-weight: 600; letter-spacing: -0.005em; color: var(--color-ink); }
+  ::selection { background: rgba(139, 92, 246, 0.35); }
+  :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; border-radius: 6px; }
+  * { scrollbar-width: thin; scrollbar-color: var(--color-line-strong) transparent; }
+  input[type='date']::-webkit-calendar-picker-indicator { filter: invert(0.8); }
+  option { background: var(--color-raised); color: var(--color-ink); }
+}
+
+@layer components {
+  /* Panels: faint top-lit gradient over the surface colour. */
+  .panel {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.022), rgba(255, 255, 255, 0) 40%), var(--color-surface);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-card);
+  }
+  .text-gradient {
+    background: linear-gradient(92deg, #a78bfa 0%, #8b5cf6 45%, #c084fc 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .prose-nexus { line-height: 1.7; color: var(--color-ink-2); }
+  .prose-nexus p { margin: 0 0 0.75em; }
+  .prose-nexus ul { list-style: disc; padding-left: 1.25em; margin: 0 0 0.75em; }
+  .prose-nexus ol { list-style: decimal; padding-left: 1.25em; margin: 0 0 0.75em; }
+  .prose-nexus h1, .prose-nexus h2, .prose-nexus h3 { font-family: var(--font-sans); font-size: 1rem; margin: 1em 0 0.4em; color: var(--color-ink); }
+  .prose-nexus code { background: var(--color-sunken); padding: 0.1em 0.35em; border-radius: 4px; font-size: 0.9em; }
+  .prose-nexus pre { background: var(--color-sunken); padding: 0.75em 1em; border-radius: 8px; overflow-x: auto; margin: 0 0 0.75em; }
+  .prose-nexus strong { color: var(--color-ink); font-weight: 600; }
+  .prose-nexus td, .prose-nexus th { border: 1px solid var(--color-line); padding: 0.3em 0.6em; }
+}
+
+/* Respect the OS "reduce motion" setting. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
