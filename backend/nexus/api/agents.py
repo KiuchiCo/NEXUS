@@ -1,4 +1,5 @@
 import re
+from typing import Literal
 
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -7,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from .. import events
 from ..db import get_db
-from ..models import Agent, AgentRun, Provider, Tool, ToolExecution
+from ..models import ActivityEvent, Agent, AgentRun, Approval, Provider, Task, Tool, ToolExecution
 from ..services import agents as svc, context, records
 from .common import get_or_404, page, router, row
 
@@ -135,15 +136,82 @@ def run_detail(rid: int, db: Session = Depends(get_db)):
                tool_executions=[row(t) for t in tool_log])
 
 
+@r.post("/runs/{rid}/retry")
+def retry(rid: int, db: Session = Depends(get_db)):
+    """Run the same request again with the same agent, project and task."""
+    old = get_or_404(db, AgentRun, rid)
+    if old.status in ("queued", "running"):
+        raise HTTPException(400, "This run is still going")
+    try:
+        new = svc.start(db, get_or_404(db, Agent, old.agent_id), old.input, conversation_id=old.conversation_id,
+                        project_id=old.project_id, task_id=old.task_id)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    events.log(db, "agent.retried", f"Retried run #{old.id} as #{new.id}", entity_type="agent_run", entity_id=new.id, data={"retry_of": old.id})
+    db.commit()
+    return row(new, steps=None)
+
+
+class SaveRunIn(BaseModel):
+    title: str = Field("", max_length=300)
+    category: Literal["research", "report", "general"] = "research"
+
+
+@r.post("/runs/{rid}/save")
+def save_output(rid: int, body: SaveRunIn, db: Session = Depends(get_db)):
+    """Keep a run's answer as a document (research record), linked to its project and to the run's agent."""
+    from ..services import documents, graph
+    run = get_or_404(db, AgentRun, rid)
+    if run.status != "completed" or not run.output:
+        raise HTTPException(400, "Only a completed run with an answer can be saved")
+    a = db.get(Agent, run.agent_id)
+    text_ = f"Objective: {run.input}\n\n{run.output}\n\n---\nProduced by {a.name if a else 'an agent'} (run #{run.id}, " \
+            f"{run.provider_name or '?'}/{run.model or '?'}, {run.finished_at:%d %b %Y %H:%M}). Sources are only those cited above; " \
+            "unverified claims are not marked as verified."
+    d = documents.upsert_text(db, source=f"nexus:run:{run.id}", title=body.title or run.input[:120], text=text_,
+                              category=body.category, mime="text/markdown", project_id=run.project_id)
+    d.allow_ai = True
+    db.flush()
+    if a:
+        graph.link_refs(db, ("document", d.id), ("agent", a.id), "CREATED_BY", created_by="user")
+    events.log(db, "document.created", f"Saved {a.name if a else 'agent'} output as {body.category}: {d.title}", entity_type="document", entity_id=d.id)
+    db.commit()
+    return {"document_id": d.id}
+
+
 @r.post("/runs/{rid}/cancel")
 def cancel(rid: int, db: Session = Depends(get_db)):
     return row(svc.cancel(db, get_or_404(db, AgentRun, rid)), steps=None)
 
 
+def _performance(db: Session, aid: int) -> dict:
+    """Measured from stored runs, tool calls and approvals only."""
+    dur = db.scalar(select(func.avg(func.extract("epoch", AgentRun.finished_at - AgentRun.started_at)))
+                    .where(AgentRun.agent_id == aid, AgentRun.status == "completed", AgentRun.started_at.is_not(None)))
+    tools_ = db.execute(select(ToolExecution.tool_name, ToolExecution.status, func.count()).where(ToolExecution.agent_id == aid)
+                        .group_by(ToolExecution.tool_name, ToolExecution.status)).all()
+    usage: dict[str, dict] = {}
+    for name, st, n in tools_:
+        usage.setdefault(name, {"calls": 0, "errors": 0})
+        usage[name]["calls"] += n
+        usage[name]["errors"] += n if st == "error" else 0
+    appr = dict(db.execute(select(Approval.status, func.count()).join(AgentRun, Approval.run_id == AgentRun.id)
+                           .where(AgentRun.agent_id == aid).group_by(Approval.status)).all())
+    tasks_done = db.scalar(select(func.count(func.distinct(Task.id))).join(AgentRun, AgentRun.task_id == Task.id)
+                           .where(AgentRun.agent_id == aid, Task.status == "done"))
+    retries = db.scalar(select(func.count(ActivityEvent.id)).where(ActivityEvent.type == "agent.retried", ActivityEvent.entity_id.in_(
+        select(AgentRun.id).where(AgentRun.agent_id == aid))))
+    decided = appr.get("approved", 0) + appr.get("rejected", 0)
+    return {"avg_seconds": round(dur, 1) if dur else None, "tool_usage": dict(sorted(usage.items(), key=lambda x: -x[1]["calls"])[:10]),
+            "approvals": appr, "approval_rate": round(100 * appr.get("approved", 0) / decided) if decided else None,
+            "tasks_completed": tasks_done, "retries": retries}
+
+
 @r.get("/{aid}")
 def detail(aid: int, db: Session = Depends(get_db)):
     a = get_or_404(db, Agent, aid)
-    return row(a, stats=_stats(db).get(aid, {"runs": 0, "completed": 0, "failed": 0, "running": 0, "tokens": 0, "success_rate": 0}))
+    return row(a, stats=_stats(db).get(aid, {"runs": 0, "completed": 0, "failed": 0, "running": 0, "tokens": 0, "success_rate": 0}),
+               performance=_performance(db, aid))
 
 
 @r.patch("/{aid}")

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { FolderKanban, Network, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react'
+import { FolderKanban, ListChecks, Network, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react'
+import { ActionCentre, BriefingPanel, PlannerDialog } from '../components/Intel'
 import { api } from '../lib/api'
 import { ago, date, hrefFor } from '../lib/format'
 import { Badge, Button, Card, Confirm, MoreOptions, Dialog, EmptyState, ErrorState, Field, Input, Loading, PageHeader, PriorityBadge, Progress,
@@ -34,7 +35,7 @@ export default function Projects() {
               <Card className="h-full transition-colors group-hover:border-line-strong">
                 <div className="mb-2 flex items-start justify-between gap-3">
                   <h3 className="font-semibold text-[19px] leading-snug group-hover:text-accent">{p.name}</h3>
-                  <StatusBadge status={p.status} />
+                  <div className="flex shrink-0 gap-1.5">{['at_risk', 'off_track'].includes(p.health) && <Badge tone={HEALTH[p.health][0]} dot>{HEALTH[p.health][1]}</Badge>}<StatusBadge status={p.status} /></div>
                 </div>
                 <p className="line-clamp-2 min-h-[2.6em] text-[13px] text-muted">{p.description || 'No description yet.'}</p>
                 <div className="mt-4"><div className="mb-1.5 flex justify-between text-[12px] text-muted"><span>{p.stats.done} of {p.stats.total} tasks</span><span>{p.stats.progress}%</span></div><Progress value={p.stats.progress} /></div>
@@ -108,6 +109,7 @@ export function ProjectDetail() {
   const [editing, setEditing] = useState(false)
   const [newTask, setNewTask] = useState(false)
   const [confirm, setConfirm] = useState(false)
+  const [planning, setPlanning] = useState(false)
   const q = useQuery({ queryKey: ['project', pid], queryFn: () => api.get(`/projects/${pid}`) })
   const del = useMutation({ mutationFn: () => api.del(`/projects/${pid}`), onSuccess: () => { toast('Project deleted'); qc.invalidateQueries({ queryKey: ['projects'] }); nav('/projects') } })
   const run = useMutation({
@@ -128,6 +130,7 @@ export function ProjectDetail() {
     <>
       <PageHeader eyebrow={<Link to="/projects" className="hover:underline">Projects</Link> as any} title={p.name} description={p.description}
         actions={<>
+          <Button icon={<ListChecks className="size-4" />} onClick={() => setPlanning(true)}>Plan</Button>
           <Button icon={<Sparkles className="size-4" />} loading={run.isPending} onClick={() => run.mutate()}>Ask Project Agent</Button>
           <Button icon={<Pencil className="size-4" />} onClick={() => setEditing(true)}>Edit</Button>
           <Button variant="ghost" icon={<Trash2 className="size-4" />} onClick={() => setConfirm(true)}>Delete</Button></>} />
@@ -135,12 +138,15 @@ export function ProjectDetail() {
         <div><div className="mb-1.5 flex justify-between text-[12.5px] text-muted"><span>{p.stats.done} of {p.stats.total} tasks complete</span><span>{p.stats.progress}%</span></div><Progress value={p.stats.progress} /></div>
         <div className="flex items-center justify-end gap-2"><StatusBadge status={p.status} /><span className="text-[12px] text-muted">updated {ago(p.updated_at)}</span></div>
       </div>
+      {planning && <PlannerDialog projectId={pid} onClose={() => setPlanning(false)} />}
       <Tabs value={tab} onChange={setTab} tabs={[{ id: 'overview', label: 'Overview' }, { id: 'tasks', label: 'Tasks', count: p.tasks.length },
         { id: 'knowledge', label: 'Knowledge', count: p.memories.length + p.decisions.length + p.documents.length }, { id: 'timeline', label: 'Timeline' }]} />
 
       {tab === 'overview' && (
         <div className="grid gap-6 lg:grid-cols-3">
           <div className="space-y-6 lg:col-span-2">
+            <ActionCentre projectId={pid} title="Needs attention in this project" limit={5} empty={false} />
+            <BriefingPanel projectId={pid} kinds={['project', 'resume']} />
             <Card><SectionTitle>Goals</SectionTitle>
               {!p.objectives.length ? <p className="text-[13px] text-muted">No goals yet. Add them with Edit.</p> :
                 <ol className="space-y-2">{p.objectives.map((o: string, i: number) => <li key={i} className="flex gap-3 text-[14px]"><span className="font-semibold text-accent-ink">{i + 1}.</span>{o}</li>)}</ol>}
@@ -158,6 +164,7 @@ export function ProjectDetail() {
             {p.notes && <Card><SectionTitle>Notes</SectionTitle><p className="whitespace-pre-wrap text-[13.5px] text-ink-2">{p.notes}</p></Card>}
           </div>
           <div className="space-y-6">
+            <HealthCard h={p.health} />
             <Card><SectionTitle>Recent decisions</SectionTitle>
               {!p.decisions.length ? <p className="text-[13px] text-muted">None yet.</p> : <ul className="space-y-2.5">{p.decisions.slice(0, 5).map((d: any) =>
                 <li key={d.id}><Link to={`/decisions?open=${d.id}`} className="block text-[13px] font-medium hover:text-accent">{d.title}</Link><div className="text-[12px] text-muted">{date(d.decided_at)}</div></li>)}</ul>}
@@ -210,5 +217,22 @@ function TaskList({ tasks }: { tasks: any[] }) {
         </Link></li>
       ))}
     </ul>
+  )
+}
+
+const HEALTH: Record<string, ['green' | 'amber' | 'red' | 'neutral', string]> = { on_track: ['green', 'On track'], at_risk: ['amber', 'At risk'],
+  off_track: ['red', 'Off track'], not_started: ['neutral', 'Not started'], done: ['neutral', 'Done'], archived: ['neutral', 'Archived'] }
+
+/** Health is a status plus the signals that produced it, so the label is never a mystery number. */
+function HealthCard({ h }: { h: any }) {
+  const [tone, label] = HEALTH[h.status] ?? ['neutral', h.status]
+  return (
+    <Card><SectionTitle>Health</SectionTitle>
+      <Badge tone={tone} dot>{label}</Badge>
+      <ul className="mt-3 space-y-1.5">{h.signals.map((s: any) => (
+        <li key={s.label} className="flex items-start gap-2 text-[13px]"><span className={s.ok ? 'text-ok' : 'text-amber'}>{s.ok ? '●' : '▲'}</span>
+          <span className="w-20 shrink-0 text-muted">{s.label}</span><span className="text-ink-2">{s.detail}</span></li>))}</ul>
+      <p className="mt-3 text-[11.5px] text-muted">Off track: 3+ overdue tasks or a missed milestone. At risk: anything overdue, blocked, or no change for 3 weeks.</p>
+    </Card>
   )
 }

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { BookmarkPlus, ChevronDown, Eye, Loader2, MessageSquarePlus, Send, Sparkles, Square, Trash2, Wrench } from 'lucide-react'
+import { BookmarkPlus, ChevronDown, Eye, History, ListChecks, Loader2, MessageSquarePlus, Send, Sparkles, Square, Trash2, Wrench } from 'lucide-react'
 import { api } from '../lib/api'
 import { Elapsed, progressText } from './Home'
+import { ActionCentre, BriefingPanel, PlannerDialog, ResumeDialog, useActionState } from '../components/Intel'
 import { ago, hrefFor, md } from '../lib/format'
 import { Badge, Button, cx, Dialog, EmptyState, Field, IconButton, Input, Loading, Select, StatusBadge, Toggle, useToast } from '../components/ui'
 
@@ -19,6 +20,7 @@ export default function Intelligence() {
     onSuccess: c => { qc.invalidateQueries({ queryKey: ['conversations'] }); nav(`/intelligence/${c.id}`) },
   })
   const pending = useRef(false)
+  const [dialog, setDialog] = useState<'resume' | 'plan' | null>(null)
 
   // ?ask=… from Home / palette: open a fresh session and send it once.
   useEffect(() => {
@@ -57,12 +59,25 @@ export default function Intelligence() {
           <div className="flex-1 overflow-y-auto p-8">
             <div className="mx-auto max-w-4xl">
               <div className="flex flex-wrap items-end justify-between gap-4">
-                <div><div className="mb-1 text-[11.5px] font-medium uppercase tracking-[0.12em] text-accent-ink">Ask NEXUS</div>
-                  <h1 className="text-[32px]">What NEXUS has noticed</h1>
-                  <p className="mt-1 max-w-xl text-[13.5px] text-muted">Insights computed from your stored projects, tasks, memories, decisions and graph. Every item links to the records it rests on.</p></div>
-                <Button variant="primary" loading={create.isPending} onClick={() => create.mutate()} icon={<MessageSquarePlus className="size-4" />}>New session</Button>
+                <div><div className="mb-1 text-[11.5px] font-medium uppercase tracking-[0.12em] text-accent-ink">Intelligence</div>
+                  <h1 className="text-[32px]">Where your work stands</h1>
+                  <p className="mt-1 max-w-xl text-[13.5px] text-muted">Everything here is computed from your projects, tasks, decisions, memories, agents and automations. Each item links to the records it rests on.</p></div>
+                <div className="flex flex-wrap gap-2">
+                  <Button onClick={() => setDialog('resume')} icon={<History className="size-4" />}>Resume work</Button>
+                  <Button onClick={() => setDialog('plan')} icon={<ListChecks className="size-4" />}>Plan something</Button>
+                  <Button variant="primary" loading={create.isPending} onClick={() => create.mutate()} icon={<MessageSquarePlus className="size-4" />}>Ask NEXUS</Button>
+                </div>
               </div>
+              <Overview />
+              <div className="mt-6 grid gap-6 2xl:grid-cols-2">
+                <ActionCentre limit={7} />
+                <BriefingPanel />
+              </div>
+              <h2 className="mt-10 text-[17px] font-semibold">What NEXUS has noticed</h2>
+              <p className="text-[13px] text-muted">Recommendations from patterns in your records. Dismiss what does not help; it comes back only if the situation changes.</p>
               <Insights />
+              {dialog === 'resume' && <ResumeDialog onClose={() => setDialog(null)} />}
+              {dialog === 'plan' && <PlannerDialog onClose={() => setDialog(null)} />}
             </div>
           </div>
         )}
@@ -301,18 +316,61 @@ const SEV: Record<string, string> = { high: 'border-bad/40 bg-bad-soft', medium:
 
 function Insights() {
   const q = useQuery({ queryKey: ['insights'], queryFn: () => api.get('/intelligence/insights') })
+  const state = useActionState()
   if (q.isLoading) return <Loading label="Analysing your knowledge" />
   if (q.isError) return <div className="mt-6"><EmptyState title="Insights unavailable">{(q.error as Error).message}</EmptyState></div>
   if (!q.data.length) return <div className="mt-8"><EmptyState icon={<Sparkles className="size-7" />} title="Nothing stands out">As projects, tasks and memories accumulate, NEXUS will surface risks, gaps, conflicts and connections here.</EmptyState></div>
   return (
     <div className="mt-8 grid gap-3 md:grid-cols-2">
-      {q.data.map((i: any, n: number) => (
-        <div key={n} className={cx('rounded-xl border p-4', SEV[i.severity])}>
-          <div className="mb-1 flex items-center gap-2"><Badge tone={i.severity === 'high' ? 'red' : i.severity === 'medium' ? 'amber' : 'violet'}>{i.kind}</Badge><span className="text-[14px] font-semibold">{i.title}</span></div>
+      {q.data.map((i: any) => (
+        <div key={i.key} className={cx('rounded-xl border p-4', SEV[i.severity])}>
+          <div className="mb-1 flex items-center gap-2"><Badge tone={i.severity === 'high' ? 'red' : i.severity === 'medium' ? 'amber' : 'violet'}>{i.kind}</Badge><span className="min-w-0 flex-1 text-[14px] font-semibold">{i.title}</span>
+            <button onClick={() => state.mutate({ key: i.key, state: 'snoozed', hours: 24 * 7, msg: 'Hidden for a week' })} className="text-[12px] text-muted hover:text-ink">Snooze</button>
+            <button onClick={() => state.mutate({ key: i.key, state: 'dismissed', msg: 'Dismissed' })} className="text-[12px] text-muted hover:text-ink">Dismiss</button></div>
           <p className="text-[13px] text-ink-2">{i.detail}</p>
           <div className="mt-2 flex flex-wrap gap-1.5">{i.refs.map((r: any, k: number) => r.ref_id ? <Link key={k} to={hrefFor(r.ref_type, r.ref_id) ?? '#'}><Badge>{r.ref_type} · {String(r.title).slice(0, 36)}</Badge></Link> : <Badge key={k}>{r.title}</Badge>)}</div>
         </div>
       ))}
+    </div>
+  )
+}
+
+function Overview() {
+  const q = useQuery({ queryKey: ['intel-overview'], queryFn: () => api.get('/intelligence/overview') })
+  if (q.isLoading) return <div className="mt-6"><Loading /></div>
+  if (q.isError || !q.data) return null
+  const o = q.data
+  const runs = o.agents.runs_week as Record<string, number>
+  const HEALTH: Record<string, ['green' | 'amber' | 'red' | 'neutral', string]> = { on_track: ['green', 'on track'], at_risk: ['amber', 'at risk'],
+    off_track: ['red', 'off track'], not_started: ['neutral', 'not started'], done: ['neutral', 'done'], archived: ['neutral', 'archived'] }
+  const stats: [string, string | number, string, string][] = [
+    ['Open tasks', o.tasks.open, `${o.tasks.overdue} overdue · ${o.tasks.due_week} due this week`, '/tasks'],
+    ['Done this week', o.tasks.done_week, 'tasks completed', '/tasks'],
+    ['Agent runs (7 days)', Object.values(runs).reduce((a, b) => a + b, 0), `${runs.completed ?? 0} completed · ${runs.failed ?? 0} failed`, '/agents'],
+    ['Automations', o.workflows.enabled, `${o.workflows.runs_week} runs · ${o.workflows.failed_week} failed this week`, '/workflows'],
+    ['Learned (7 days)', o.knowledge.learned_week, `${o.knowledge.relationships_week} new links · ${o.knowledge.proposed} to review`, '/memory'],
+  ]
+  return (
+    <div className="mt-6 space-y-4">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+        {stats.map(([l, v, sub, to]) => (
+          <Link key={l} to={to} className="panel block px-4 py-3 hover:border-line-strong">
+            <div className="text-[12px] text-muted">{l}</div><div className="text-[22px] font-semibold">{v}</div><div className="truncate text-[11.5px] text-muted">{sub}</div>
+          </Link>))}
+      </div>
+      {o.projects.length > 0 && (
+        <div className="panel px-5 py-3">
+          <div className="mb-1 text-[13px] font-semibold">Project health</div>
+          <ul className="divide-y divide-line/70">
+            {o.projects.map((p: any) => { const [tone, label] = HEALTH[p.health.status] ?? ['neutral', p.health.status]; return (
+              <li key={p.id} className="flex flex-wrap items-center gap-3 py-2 text-[13px]">
+                <Link to={`/projects/${p.id}`} className="w-48 truncate font-medium hover:underline">{p.name}</Link>
+                <Badge tone={tone} dot>{label}</Badge>
+                <span className="min-w-0 flex-1 truncate text-[12px] text-muted">{p.health.signals.filter((s: any) => !s.ok).map((s: any) => s.detail).join(' · ') || `${p.health.counts.done} of ${p.health.counts.tasks} tasks done`}</span>
+                <span className="text-[12px] text-muted">{p.health.progress}%</span>
+              </li>) })}
+          </ul>
+        </div>)}
     </div>
   )
 }

@@ -135,6 +135,31 @@ def summarize(did: int, db: Session = Depends(get_db)):
     return {"summary": d.summary}
 
 
+@r.post("/{did}/extract-tasks")
+def extract_tasks(did: int, db: Session = Depends(get_db)):
+    """Suggest the document's action items as tasks (proposed, linked to the document)."""
+    from ..models import Agent
+    from ..services import intelligence
+    d = get_or_404(db, Document, did)
+    if not d.text:
+        raise HTTPException(400, "Document has no text to read")
+    try:
+        p, _ = providers.route(db, db.scalar(select(Agent).where(Agent.slug == "project")), "extract tasks")
+    except providers.ProviderError as e:
+        raise HTTPException(400, str(e))
+    if providers.is_external(p) and (not d.allow_ai or d.privacy == "sensitive"):
+        raise HTTPException(403, f"'{d.title}' is not cleared for external AI providers. Enable 'Allow AI processing' "
+                                 "on the document (and lower its privacy from sensitive), or use a local provider.")
+    try:
+        tasks = intelligence.document_tasks(db, d)
+    except providers.ProviderError as e:
+        raise HTTPException(502, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    db.commit()
+    return [{"id": t.id, "title": t.title, "priority": t.priority} for t in tasks]
+
+
 @r.post("/{did}/extract-memories")
 def extract_memories(did: int, db: Session = Depends(get_db)):
     """Pull durable facts out of the document into memory (deduplicated, queued for review)."""

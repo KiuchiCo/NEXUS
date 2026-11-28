@@ -33,7 +33,13 @@ AFTER DEVELOPMENT
   Add `server_default` for new NOT NULL columns.
 - Never put secrets in code, memory, embeddings, logs or the graph. Redact with `security.redact()`. Credentials are
   stored only via `security.encrypt()`.
-- Agent-created memories and tasks stay `proposed` until the owner approves them. Keep it that way.
+- Agent-created memories and tasks stay `proposed` until the owner approves them. Keep it that way. AI-suggested
+  subtasks and document action items are `proposed` too; plans create tasks only on the user's explicit Apply.
+- Intelligence features (`services/intelligence.py`) compute facts from records first; a model only writes prose on
+  top, and the facts are always returned with it. Never let a model invent metrics, health or statuses.
+- An agent finishing work on a task never marks it done: the owner reviews it via the Action Centre.
+- Decision edits keep the previous values in `decisions.history`; do not overwrite decisions silently.
+- Workflow conditions may only use event fields (`workflows.PAYLOAD_FIELDS`); the API enforces it.
 - Consequential tools (`Tool.consequential`) must go through approvals; do not bypass `services/tools.execute()`.
 - Embeddings are local only (Ollama or hash). Do not send memory text to cloud embedding APIs.
 - The Anthropic adapter uses the official `anthropic` SDK with an explicit `base_url` and key (never host env vars).

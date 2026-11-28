@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import events
-from .api import (agents, ai, auth, connectors, decisions, documents, graph, insights, memory, projects, search, system, tasks,
+from .api import (agents, ai, auth, connectors, decisions, documents, graph, hub, insights, memory, projects, search, system, tasks,
                   tokens, workflows)
 from .config import ROOT, settings
 from .db import SessionLocal
@@ -40,7 +40,7 @@ app = FastAPI(title="NEXUS API", version="0.1.0", lifespan=lifespan,
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins.split(","), allow_credentials=True,
                    allow_methods=["*"], allow_headers=["*"])
 
-for module in (auth, memory, projects, tasks, decisions, documents, search, graph, ai, agents, workflows, system, connectors, insights,
+for module in (auth, memory, projects, tasks, decisions, documents, search, graph, ai, agents, workflows, system, connectors, insights, hub,
                tokens):
     for name in dir(module):
         obj = getattr(module, name)
@@ -91,7 +91,10 @@ if _dist.is_dir():
         if path.startswith("api/"):
             raise HTTPException(404, "Not found")
         f = (_dist / path).resolve()
-        return FileResponse(f if f.is_file() and _dist in f.parents else _dist / "index.html")
+        if f.is_file() and _dist in f.parents and f.name != "index.html":
+            return FileResponse(f)
+        # Revalidate the page shell so a rebuilt interface shows on the next load (assets are content-hashed).
+        return FileResponse(_dist / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 

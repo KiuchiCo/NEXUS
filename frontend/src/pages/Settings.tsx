@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Copy, KeyRound, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { api, auth } from '../lib/api'
@@ -279,26 +279,25 @@ function DataPanel() {
 }
 
 function SystemPanel() {
-  const q = useQuery({ queryKey: ['dashboard', 'status'], queryFn: () => api.get('/system/status'), refetchInterval: 15000 })
-  if (q.isLoading) return <Loading />
-  if (q.isError) return <ErrorState error={q.error} />
-  const s = q.data
-  const Row = ({ label, ok, detail }: { label: string; ok: boolean; detail: string }) => (
-    <li className="flex items-center gap-3 py-2.5 text-[13.5px]"><span className={cx('flex size-4 items-center justify-center rounded-full', ok ? 'bg-ok' : 'bg-amber')}>{ok && <Check className="size-3 text-black" strokeWidth={3} />}</span><span className="w-48">{label}</span><span className="text-muted">{detail}</span></li>
-  )
+  const q = useQuery({ queryKey: ['diagnostics'], queryFn: () => api.get('/system/diagnostics') })
+  if (q.isLoading) return <Loading label="Running checks" />
+  if (q.isError) return <ErrorState error={q.error} retry={() => q.refetch()} />
+  const { checks, summary } = q.data
+  const DOT: Record<string, string> = { ok: 'bg-ok', warn: 'bg-amber', error: 'bg-bad' }
   return (
     <Card>
-      <SectionTitle>Subsystems</SectionTitle>
+      <SectionTitle action={<Button size="sm" loading={q.isFetching} onClick={() => q.refetch()}>Run checks again</Button>}>
+        System health · {summary.ok} ok{summary.warn ? ` · ${summary.warn} warning` : ''}{summary.error ? ` · ${summary.error} failing` : ''}</SectionTitle>
       <ul className="divide-y divide-line">
-        <Row label="PostgreSQL" ok={s.database.ok} detail={s.database.ok ? `pgvector ${s.database.pgvector}` : s.database.error} />
-        <Row label="Embeddings" ok={s.embeddings.ok !== false} detail={`${s.embeddings.backend} · ${s.embeddings.model}${s.embeddings.error ? ` · ${s.embeddings.error}` : ''}`} />
-        {s.providers.map((p: any) => <Row key={p.id} label={`Provider: ${p.name}`} ok={p.status === 'connected'} detail={`${p.kind} · ${p.default_model ?? '—'}${p.error ? ` · ${p.error}` : ''}`} />)}
-        <Row label="Runtime knowledge graph" ok detail={`${s.graph.nodes} nodes · ${s.graph.edges} edges`} />
-        <Row label="Graphify codebase graph" ok={s.graphify.graph_exists && !s.graphify.stale} detail={`${s.graphify.nodes} nodes · ${s.graphify.stale ? `${s.graphify.changed_count} files changed` : 'current'}`} />
-        <Row label="Integrations" ok={s.integrations.connected === s.integrations.total} detail={`${s.integrations.connected}/${s.integrations.total} connected`} />
-        <Row label="MCP servers" ok={s.mcp.connected === s.mcp.total} detail={`${s.mcp.connected}/${s.mcp.total} connected`} />
-        <Row label="Agent runs" ok detail={`${s.runs_active} active · checked ${datetime(new Date().toISOString())}`} />
+        {checks.map((c: any) => (
+          <li key={c.key} className="flex flex-wrap items-center gap-3 py-2.5 text-[13.5px]">
+            <span className={cx('flex size-4 shrink-0 items-center justify-center rounded-full', DOT[c.status])}>{c.status === 'ok' && <Check className="size-3 text-black" strokeWidth={3} />}</span>
+            <span className="w-56">{c.label}</span>
+            <span className="min-w-0 flex-1 text-muted">{c.detail}</span>
+            {c.action && (c.href ? <Link to={c.href} className="text-[12.5px] text-accent-ink hover:underline">{c.action}</Link> : <span className="text-[12.5px] text-ink-2">{c.action}</span>)}
+          </li>))}
       </ul>
+      <p className="mt-3 text-[12px] text-muted">Checked {datetime(checks[0]?.checked_at)}. Every status comes from a live check or a stored result with its time. Nothing is assumed healthy.</p>
     </Card>
   )
 }

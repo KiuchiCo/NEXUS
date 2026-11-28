@@ -11,7 +11,7 @@ import { cx, IconButton } from './ui'
 // Everyday work first; AI internals and system pages last (progressive disclosure).
 const NAV: { group: string; items: { to: string; label: string; icon: typeof Home }[] }[] = [
   { group: 'Workspace', items: [
-    { to: '/', label: 'Home', icon: Home }, { to: '/intelligence', label: 'Ask NEXUS', icon: Sparkles },
+    { to: '/', label: 'Home', icon: Home }, { to: '/intelligence', label: 'Intelligence', icon: Sparkles },
     { to: '/projects', label: 'Projects', icon: FolderKanban }, { to: '/tasks', label: 'Tasks', icon: CheckSquare },
   ] },
   { group: 'Knowledge', items: [

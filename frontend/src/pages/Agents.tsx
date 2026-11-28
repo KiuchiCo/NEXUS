@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bot, Pause, Play, Plus, Shield, Square, Trash2, Wrench } from 'lucide-react'
+import { BookmarkPlus, Bot, Pause, Play, Plus, RefreshCw, Shield, Square, Trash2, Wrench } from 'lucide-react'
 import { api } from '../lib/api'
-import { ago, datetime, md } from '../lib/format'
+import { ago, datetime, hrefFor, md } from '../lib/format'
 import { Badge, Button, Card, Confirm, cx, Dialog, ErrorState, Field, Input, Loading, Meta, PageHeader, SectionTitle, Select,
   StatusBadge, Tabs, Textarea, useToast } from '../components/ui'
 
@@ -103,7 +103,12 @@ export function AgentDetail() {
           </div>
           <div className="space-y-6">
             <Card><SectionTitle>Performance</SectionTitle>
-              <Meta items={[['Runs', a.stats.runs], ['Completed', a.stats.completed], ['Failed', a.stats.failed], ['Success rate', a.stats.runs ? `${a.stats.success_rate}%` : '—'], ['Tokens', a.stats.tokens.toLocaleString()]]} /></Card>
+              <Meta items={[['Runs', a.stats.runs], ['Completed', a.stats.completed], ['Failed', a.stats.failed], ['Success rate', a.stats.runs ? `${a.stats.success_rate}%` : '—'],
+                ['Average time', a.performance.avg_seconds != null ? `${a.performance.avg_seconds} s` : '—'], ['Tasks completed', a.performance.tasks_completed], ['Retries', a.performance.retries],
+                ['Approvals', a.performance.approval_rate != null ? `${a.performance.approval_rate}% approved` : 'none asked'], ['Tokens', a.stats.tokens.toLocaleString()]]} />
+              {Object.keys(a.performance.tool_usage).length > 0 && <div className="mt-3 border-t border-line pt-3"><div className="mb-1 text-[12px] text-muted">Tools used</div>
+                <ul className="space-y-1 text-[12.5px]">{Object.entries(a.performance.tool_usage).map(([n, u]: any) => <li key={n} className="flex justify-between"><span className="font-mono">{n}</span><span className="text-muted">{u.calls}{u.errors ? ` · ${u.errors} errors` : ''}</span></li>)}</ul></div>}
+              <p className="mt-3 text-[11.5px] text-muted">Measured from stored runs, tool calls and approvals.</p></Card>
             <Card><SectionTitle>Access</SectionTitle>
               <Meta items={[['Model', `${prov?.name ?? 'Default provider'} · ${a.model ?? 'routed'}`], ['Max steps', a.max_steps], ['Projects', a.project_ids.length ? `${a.project_ids.length} only` : 'All'],
                 ['Memory', a.memory_layers.length ? a.memory_layers.join(', ') : 'All layers']]} />
@@ -123,6 +128,9 @@ function RunDetail({ id, onBack }: { id: number; onBack: () => void }) {
   const q = useQuery({ queryKey: ['run', id], queryFn: () => api.get(`/agents/runs/${id}`), refetchInterval: q => ['queued', 'running'].includes(q.state.data?.status) ? 1500 : false })
   const toast = useToast()
   const cancel = useMutation({ mutationFn: () => api.post(`/agents/runs/${id}/cancel`), onSuccess: () => toast('Cancelling') })
+  const [, setParams] = useSearchParams()
+  const retry = useMutation({ mutationFn: () => api.post(`/agents/runs/${id}/retry`), onSuccess: r => { toast('Running it again'); setParams({ run: String(r.id) }) }, onError: (e: Error) => toast(e.message, 'error') })
+  const save = useMutation({ mutationFn: () => api.post(`/agents/runs/${id}/save`, { category: 'research' }), onSuccess: () => toast('Saved as a research document under Documents'), onError: (e: Error) => toast(e.message, 'error') })
   if (q.isLoading) return <Loading />
   if (q.isError) return <ErrorState error={q.error} />
   const r = q.data
@@ -130,10 +138,24 @@ function RunDetail({ id, onBack }: { id: number; onBack: () => void }) {
     <div className="space-y-6">
       <div className="flex items-center gap-3"><Button size="sm" variant="ghost" onClick={onBack}>← All runs</Button><StatusBadge status={r.status} />
         <span className="text-[12.5px] text-muted">Run #{r.id} · {r.provider_name ?? '—'} · {r.model ?? '—'} · {(r.tokens_in + r.tokens_out).toLocaleString()} tokens · {datetime(r.created_at)}</span>
-        {['queued', 'running'].includes(r.status) && <Button size="sm" variant="danger" className="ml-auto" icon={<Square className="size-3" />} onClick={() => cancel.mutate()}>Cancel</Button>}</div>
+        {['queued', 'running'].includes(r.status) ? <Button size="sm" variant="danger" className="ml-auto" icon={<Square className="size-3" />} onClick={() => cancel.mutate()}>Cancel</Button>
+          : <div className="ml-auto flex gap-2">
+            {r.status === 'completed' && r.output && <Button size="sm" icon={<BookmarkPlus className="size-3.5" />} loading={save.isPending} onClick={() => save.mutate()}>Save as research</Button>}
+            <Button size="sm" icon={<RefreshCw className="size-3.5" />} loading={retry.isPending} onClick={() => retry.mutate()}>Retry</Button></div>}</div>
       <Card><SectionTitle>Request</SectionTitle><p className="whitespace-pre-wrap text-[14px]">{r.input}</p></Card>
       {r.error && <ErrorState error={r.error} />}
       {r.output && <Card><SectionTitle>Result</SectionTitle><div className="prose-nexus text-[14px]" dangerouslySetInnerHTML={{ __html: md(r.output) }} /></Card>}
+      {r.context?.hits && <Card><SectionTitle>Context the agent was given</SectionTitle>
+        <p className="mb-2 text-[12.5px] text-muted">Ranked by relevance to the request (meaning + keywords + recency), filtered by this agent's permissions and project scope{r.context.external_provider ? ', and by privacy because the provider is external' : ''}.</p>
+        {r.context.project && <div className="mb-2 text-[13px]"><Badge tone="violet">project</Badge> {r.context.project.name}{r.context.project.last_session && <> · <Link className="text-accent-ink hover:underline" to={`/documents?open=${r.context.project.last_session.document_id}`}>last continuation record</Link></>}</div>}
+        <ul className="space-y-1 text-[13px]">{r.context.hits.map((h: any) => (
+          <li key={`${h.ref_type}${h.ref_id}`} className="flex items-center gap-2"><Badge>{h.ref_type}</Badge>
+            {hrefFor(h.ref_type, h.ref_id) ? <Link to={hrefFor(h.ref_type, h.ref_id)!} className="min-w-0 flex-1 truncate hover:text-accent-ink">{h.title}</Link> : <span className="min-w-0 flex-1 truncate">{h.title}</span>}
+            {h.score != null && <span className="text-[11.5px] text-muted">{Number(h.score).toFixed(2)}</span>}</li>))}</ul>
+        {r.context.preferences?.length > 0 && <p className="mt-2 text-[12.5px] text-muted">Standing preferences: {r.context.preferences.map((p: any) => p.title).join(' · ')}</p>}
+        {r.context.graph?.length > 0 && <p className="mt-1 text-[12.5px] text-muted">{r.context.graph.length} graph relationship(s) around the top results.</p>}
+        {(r.context.withheld > 0 || r.context.excluded_privacy?.length > 0) && <p className="mt-1 text-[12.5px] text-amber">Excluded: {r.context.withheld} item(s) outside this agent's scope or not cleared for external AI{r.context.excluded_privacy?.length ? `; ${r.context.excluded_privacy.join(', ')} records` : ''}.</p>}
+      </Card>}
       <Card><SectionTitle>Execution trace</SectionTitle>
         <ol className="space-y-3 border-l border-line pl-5">
           {r.steps.map((s: any, i: number) => (

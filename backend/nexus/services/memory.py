@@ -1,5 +1,6 @@
 """Durable memory: creation with provenance, versioned edits, user-controlled persistence
 (agent writes land as `proposed`), and consolidation (duplicates / related / conflicts / stale)."""
+import re
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select, text
@@ -15,7 +16,7 @@ TYPES = ["preference", "context", "knowledge", "project", "goal", "decision", "f
 CATEGORIES = ["personal", "projects", "technical", "research", "decisions", "preferences", "work", "development",
               "conversations", "tasks", "knowledge"]  # defaults only; any category string is accepted
 EDITABLE = ["layer", "type", "category", "title", "content", "source", "tags", "project_id", "confidence", "privacy",
-            "importance", "status", "pinned", "expires_at"]
+            "importance", "status", "pinned", "verified", "expires_at"]
 
 
 def find_similar(db: Session, text_: str | None, *, threshold: float, exclude_id: int | None = None, limit: int = 5) -> list[tuple[Memory, float]]:
@@ -168,3 +169,51 @@ def flag_conflict(db: Session, a: Memory, b: Memory, *, actor: str = "user") -> 
     graph.link_refs(db, ("memory", a.id), ("memory", b.id), "CONFLICTS_WITH", created_by=actor)
     events.log(db, "memory.conflict", f"Conflict flagged: '{a.title}' vs '{b.title}'", entity_type="memory",
                entity_id=a.id, actor=actor, level="warn", notify="Conflicting memories need review")
+
+
+# ---------------- Import ----------------
+
+CONTENT_KEYS = ("content", "text", "body", "note", "description", "value")
+
+
+def parse_import(fmt: str, data: str) -> list[dict]:
+    """Turn exported notes into memory drafts. Nothing is stored here; the user previews and picks."""
+    import csv
+    import io
+    import json as json_
+    items: list[dict] = []
+
+    def add(title, content, category=None, tags=None):
+        content = str(content or "").strip()
+        title = str(title or "").strip() or content.split("\n", 1)[0][:80]
+        if len(content) >= 3:
+            items.append({"title": title[:300], "content": content[:50000], "category": str(category or "knowledge")[:60].lower(),
+                          "tags": [str(t)[:40] for t in (tags if isinstance(tags, list) else str(tags or "").split(",")) if str(t).strip()][:10]})
+
+    if fmt == "json":
+        raw = json_.loads(data)
+        rows = raw.get("memories") or raw.get("items") or [] if isinstance(raw, dict) else raw
+        if not isinstance(rows, list):
+            raise ValueError("Expected a JSON list of objects, or {\"memories\": [...]}")
+        for r in rows:
+            if isinstance(r, str):
+                add(None, r)
+            elif isinstance(r, dict):
+                add(r.get("title") or r.get("name"), next((r[k] for k in CONTENT_KEYS if r.get(k)), ""), r.get("category"), r.get("tags"))
+    elif fmt == "csv":
+        reader = csv.DictReader(io.StringIO(data))
+        cols = {c.lower().strip(): c for c in reader.fieldnames or []}
+        body = next((cols[k] for k in CONTENT_KEYS if k in cols), None)
+        if not body:
+            raise ValueError(f"The CSV needs a column named one of: {', '.join(CONTENT_KEYS)}")
+        for r in reader:
+            add(r.get(cols.get("title", ""), ""), r.get(body), r.get(cols.get("category", "")), r.get(cols.get("tags", "")))
+    elif fmt == "markdown" and re.search(r"^#{1,3} ", data, re.M):
+        for block in re.split(r"(?m)^(?=#{1,3} )", data):
+            head, _, rest = block.partition("\n")
+            if head.startswith("#"):
+                add(head.lstrip("# ").strip(), rest)
+    else:  # plain text or markdown without headings: one memory per paragraph
+        for para in re.split(r"\n\s*\n", data):
+            add(None, para)
+    return items[:500]

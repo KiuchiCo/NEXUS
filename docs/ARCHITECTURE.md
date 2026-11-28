@@ -8,11 +8,14 @@ React 19 + Vite + Tailwind 4 (frontend/src)
 FastAPI (backend/nexus)
   ├─ api/          thin domain routers: auth, memory, projects, tasks, decisions, documents, search, graph,
   │                ai (sessions), agents, workflows+approvals, connectors (providers, integrations, MCP, tools),
-  │                insights, tokens, system (status, dashboard, Graphify, export), activity, notifications, settings
+  │                insights, hub (intelligence overview, Action Centre, briefings, resume, planner), tokens,
+  │                system (status, diagnostics, dashboard, Graphify, export), activity, notifications, settings
   ├─ services/     records (graph mirror + index), indexing (hybrid search), embeddings, graph, memory,
   │                extraction, context (assembly), providers (model adapters + routing), tools (registry +
   │                permission-checked execution), agents (runner + delegation), workflows (engine + scheduler),
-  │                integrations, mcp_client, documents, graphify (codebase graph bridge), seed, settings_svc
+  │                integrations, mcp_client, documents, graphify (codebase graph bridge), seed, settings_svc,
+  │                intelligence (Action Centre, project health, briefings, continuation records, planner,
+  │                task breakdown, decision analysis, document tasks, workflow drafts)
   ├─ events.py     activity log + notifications + post-commit fan-out to WebSockets and the workflow engine
   ├─ security.py   scrypt passwords, HMAC session tokens, Fernet credential encryption, redaction, rate limits
   └─ mcp_server.py NEXUS exposed to external agents over MCP (stdio), scoped by access tokens
@@ -25,15 +28,18 @@ Graphify (graphify-out/graph.json): development-time codebase graph
 
 | Area | Tables |
 |---|---|
-| Identity and configuration | `users`, `settings` (JSON groups), `api_tokens` (SHA-256 hashes plus scopes) |
+| Identity and configuration | `users`, `settings` (JSON groups), `api_tokens` (SHA-256 hashes plus scopes), `action_states` (dismissed / snoozed Action Centre items and recommendations, keyed by a stable item key) |
 | AI | `providers` (encrypted keys), `agents` (instructions, model, tools, permissions, project and memory scope), `agent_runs` (steps, context, tokens, parent/depth), `tools`, `tool_executions` |
-| Knowledge | `memories` (layer, type, category, privacy, importance, confidence, status, pinned, expiry), `memory_versions`, `memory_sources` (provenance) |
-| Work | `projects` (objectives, milestones), `tasks` (status, priority, dependencies, subtasks, history), `decisions` (alternatives, rationale, consequences, outcome) |
+| Knowledge | `memories` (layer, type, category, privacy, importance, confidence, status, pinned, verified, expiry), `memory_versions`, `memory_sources` (provenance) |
+| Work | `projects` (objectives, milestones), `tasks` (status, priority, dependencies, subtasks, completion criteria, history), `decisions` (status, review date, alternatives, rationale, risks, consequences, outcome, version history) |
 | Content | `documents` (extracted text, summary, privacy, `allow_ai`), `conversations`, `messages` |
 | Retrieval | `search_index`: one row per record chunk with a generated `tsvector` (GIN) and a `vector(768)` (HNSW cosine). Document chunks live here. |
 | Graph | `graph_nodes` (record nodes keyed by `(ref_type, ref_id)` plus free entities: concept, topic, organisation, person…), `graph_edges` (typed, extensible relationships with confidence and author) |
 | Integrations and automation | `integrations` (encrypted credentials), `mcp_servers`, `workflows`, `workflow_runs`, `approvals` |
 | Audit | `activity_events`, `notifications` |
+
+Migration `edfcd69a3dfb` (intelligence hub) is additive: new columns carry server defaults and existing rows keep
+their data. Rolling back drops only the new columns and `action_states`.
 
 Every user-facing record goes through `records.sync()`: it upserts a graph node, maintains `BELONGS_TO` /
 `DECIDED_IN` / `ASSIGNED_TO` / `DEPENDS_ON` / `TAGGED_WITH` edges, and re-indexes the text with redaction.
@@ -71,8 +77,42 @@ using its best chunk.
 the agent's permissions, project scope and memory layers, the active project's objectives, open tasks and
 decisions, and one hop of graph relationships around the top hits. Sensitive memories are excluded for
 external providers, documents without `allow_ai` are withheld from them, and the active conversation is
-excluded. The result is rendered within `max_context_chars`. *Preview context* in Intelligence shows exactly this
-package.
+excluded. Superseded and reversed decisions are left out, preferences past their expiry are skipped, and the
+project's latest continuation record (see below) is included. The result is rendered within `max_context_chars`.
+*Preview context* in Intelligence shows exactly this package, and every run stores it: the run page lists the
+records the agent saw, the scores, the preferences, the graph links and how many items were withheld and why.
+
+## Intelligence hub (`services/intelligence.py`, `api/hub.py`)
+
+The rule throughout: facts are computed from stored records; a model only writes prose on top of them, and every
+narrative is returned (and saved) together with the facts it was given.
+
+- **Action Centre** (`actions()`): pending approvals, review queues, overdue and soon-due tasks, tasks waiting on
+  unfinished dependencies *when they are started or due within 7 days* (a plan's normal sequence is not a
+  blocker), failed top-level runs, finished agent work on a task that still needs your review, failed workflow
+  runs, failing integrations and providers, decisions due for review or still proposed. One item per task (its
+  reasons are merged), ranked by a priority that adds task priority. Dismiss and snooze are stored in
+  `action_states`; recommendations (`/intelligence/insights`) use the same table with a key derived from their
+  wording, so a dismissed one returns only when its numbers change.
+- **Project health** (`project_health()`): a status (`on_track`, `at_risk`, `off_track`, `not_started`) plus the
+  signals that produced it: progress, overdue tasks, blockers, milestones past due, days since the last change.
+  Off track means 3+ overdue tasks or a missed milestone; at risk means anything overdue or blocked, or no change
+  for 3 weeks.
+- **Briefings** (daily, weekly, project) and **Resume work** (a continuation record for a project or a session):
+  `gather()` builds the fact sheet with `[type#id]` citations; the Planning or Project agent's provider writes the
+  narrative. If no model is reachable the facts are returned alone with the reason. Saved briefings and
+  continuation records are documents (`category` `briefing` / `continuation`), so they are searchable, linkable and
+  retrieved as context.
+- **Planner**: objective + constraints + existing tasks + relevant knowledge → a JSON plan (≤5 phases, ≤20 tasks,
+  dependencies by title, suggested agents, completion criteria) that is validated, stripped of tasks the project
+  already has, and shown for editing. Nothing is created until the user applies it.
+- **Task breakdown**, **document action items**: suggested tasks are created as `proposed` (and subtasks never
+  inherit a due date that has passed). **Decision analysis** compares the decision with related decisions,
+  memories and documents and says what is missing. **Workflow drafts** from plain words are validated against the
+  real events, actions, operators and event fields, and arrive switched off.
+- **Agents on tasks**: `POST /tasks/{id}/run` hands the task to an agent with objective, criteria, context and
+  constraints, refuses while dependencies are unfinished, and never marks the task done; the run is recorded in
+  the task history and the Action Centre asks the owner to review it.
 
 ## Agents and orchestration
 
@@ -103,7 +143,24 @@ Triggers: manual, schedule (`every_minutes`, 30s scheduler tick), or event (exac
 `equals`, `not_equals`, `contains` and `exists` on event fields. Actions: `create_task`, `create_memory`,
 `run_agent`, `notify`, `run_tool`, `sync_integration`, `update_project`, `update_graphify`, with `{{field}}`
 templating. Actions that are `requires_approval`, or that use consequential tools, pause the run until approved.
-Events caused by workflows never trigger workflows. The scheduler also sends task-deadline notifications.
+Events caused by workflows never trigger workflows. Conditions may only use fields events carry (`type`, `summary`,
+`entity_type`, `entity_id`, `actor`, `level`, `data.*`); the API rejects others. The scheduler also sends
+task-deadline notifications and archives (never deletes) unpinned memories past their expiry date.
+
+## Memory import and controls
+
+`POST /memory/import/preview` parses Markdown (split at headings), plain text (paragraphs), JSON or CSV and flags
+items that look like existing memories by meaning; `POST /memory/import` stores only the items the user kept, each
+as a new memory with an `import` source. Memories can also be verified, split (parts keep the metadata and
+sources, the original is archived and linked with `DERIVED_FROM`), restored from the archive, and show how often
+agents retrieved them (from stored run context).
+
+## Diagnostics
+
+`GET /system/diagnostics` runs live checks (database latency, a real embedding call, scheduler heartbeat, stuck or
+failed runs, workflow failures, review backlog, records without embeddings, failed or stuck documents, Graphify
+staleness) and reports stored provider and integration status with the time it was last checked. Settings → System
+health shows them with a fix for each problem.
 
 ## Security
 
@@ -125,14 +182,21 @@ about an hour; a full OAuth client flow is not implemented.
 
 ## Testing
 
-- Backend: 60 pytest tests against a real Postgres/pgvector database (`nexus_test`), with the real Alembic
+- Backend: 76 pytest tests against a real Postgres/pgvector database (`nexus_test`), with the real Alembic
   migration, deterministic hash embeddings and a scripted fake LLM. They cover auth, security helpers, memory
   CRUD/versions/provenance/redaction, hybrid search, dedupe and reinforcement, extraction, consolidation,
   bulk actions, linking, graph and path queries, projects and tasks, agent tool loop, permissions, approvals,
   delegation limits, cancellation, privacy filtering, documents, providers, integrations, MCP servers and scopes,
   workflows (events, conditions, approval gates, project updates), insights, the Graphify bridge, settings and
-  the dashboard.
-- Frontend: Vitest (markdown escaping and citations, helpers, shared components) plus `tsc -b`.
+  the dashboard, and (`test_intelligence.py`) the Action Centre with dismiss/snooze, dependencies, project health,
+  briefings with and without a model, continuation records reaching agent context, the planner and its
+  validation, task breakdown, decision history/analysis/follow-ups, memory import/split/expiry, workflow drafts,
+  the activity feed filters, diagnostics, and run retry/save/performance. Model calls in tests are scripted mocks.
+- Live checks (local Ollama, qwen2.5:7b + nomic-embed-text) on a throwaway instance: daily briefing, planner →
+  apply (7 tasks with dependencies), task breakdown, decision analysis, workflow draft, resume record, memory
+  import with duplicate detection, diagnostics, and the phone layout.
+- Frontend: Vitest (markdown escaping and citations, helpers, shared components, the 3D graph scene) plus `tsc -b`.
+  No linter is configured in this repository (no ESLint config, ruff not installed).
 - Manual end-to-end checks in the browser on real data: ask NEXUS, then context retrieval, tool use, a cited
   answer, extraction and a proposed memory in the review queue; Graphify update from the UI (789 → 1962 entities).
 
@@ -144,4 +208,8 @@ about an hour; a full OAuth client flow is not implemented.
 - Rate limiting and the realtime bus are in-process (single worker). Use Redis for multi-worker deployments.
 - Slack and IMAP are verify-only; Google needs a manually supplied short-lived access token.
 - OCR for scanned PDFs is not included.
+- Briefings, plans and analyses on a local 7B model take 30–90 s and can be generic; the attached facts are the
+  source of truth. Plan tasks can be edited, reordered within a phase and removed, not moved between phases.
+- The activity feed's project filter covers events about the project and about its tasks, memories, decisions,
+  documents and runs; events about agents or workflows are not attributed to a project.
 - Graphify git hooks only fire on git operations; uncommitted edits need *Update now* (the UI flags them as stale).

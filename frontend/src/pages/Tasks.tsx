@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, CheckSquare, Pencil, Plus, Search, Sparkles, Trash2, X } from 'lucide-react'
+import { Check, CheckSquare, ListTree, Pencil, Plus, Search, Sparkles, Trash2, X } from 'lucide-react'
+import { ActionCentre } from '../components/Intel'
 import { api } from '../lib/api'
 import { date, datetime } from '../lib/format'
 import { Badge, Button, Card, Confirm, MoreOptions, cx, Dialog, Drawer, EmptyState, ErrorState, Field, IconButton, Input, Loading, Meta, PageHeader,
@@ -35,6 +36,7 @@ export default function Tasks() {
     <>
       <PageHeader eyebrow="Execution" title="Tasks" description="Your work and your agents' work in one place. When an agent suggests a task, it appears in a Proposed column until you approve it."
         actions={<Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditing({})}>New task</Button>} />
+      <div className="mb-5"><ActionCentre title="Needs attention" limit={4} empty={false} exclude={['approval', 'memories:', 'system', 'decision']} /></div>
       <div className="mb-5 flex flex-wrap gap-2">
         <div className="relative min-w-60 flex-1"><Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" />
           <Input className="pl-9" placeholder="Filter tasks" value={f.q} onChange={e => setF({ ...f, q: e.target.value })} /></div>
@@ -67,6 +69,7 @@ export default function Tasks() {
                         <PriorityBadge priority={t.priority} />
                         {t.due_date && <span className={cx('text-[11.5px]', new Date(t.due_date) < new Date() && t.status !== 'done' ? 'text-bad' : 'text-muted')}>{date(t.due_date)}</span>}
                         {t.created_by !== 'user' && <Badge tone="blue">{t.created_by.replace('agent:', '')}</Badge>}
+                        {t.waiting_on?.length > 0 && <Badge tone="amber">waiting on {t.waiting_on.length}</Badge>}
                       </div>
                       {t.progress > 0 && t.status !== 'done' && <div className="mt-2"><Progress value={t.progress} /></div>}
                       {t.status === 'proposed' && (
@@ -101,7 +104,7 @@ export function TaskEditor({ task, onClose }: { task: any; onClose: () => void }
   const toast = useToast()
   const save = useMutation({
     mutationFn: () => {
-      const body: any = { title: f.title, description: f.description, priority: f.priority, notes: f.notes, depends_on: f.depends_on,
+      const body: any = { title: f.title, description: f.description, priority: f.priority, notes: f.notes, depends_on: f.depends_on, criteria: f.criteria ?? '',
         project_id: f.project_id ? +f.project_id : null, assigned_agent_id: f.assigned_agent_id ? +f.assigned_agent_id : null,
         parent_id: f.parent_id ? +f.parent_id : null, due_date: f.due_date ? new Date(`${f.due_date}T23:59:59`).toISOString() : null } // end of the picked local day
       if (!isNew) { body.status = f.status; body.progress = +f.progress } else body.status = f.status
@@ -121,7 +124,7 @@ export function TaskEditor({ task, onClose }: { task: any; onClose: () => void }
         <Field label="Priority"><Select value={f.priority} onChange={set('priority')}>{PRIORITIES.map(p => <option key={p}>{p}</option>)}</Select></Field>
         <Field label="Due date"><Input type="date" value={f.due_date} onChange={set('due_date')} /></Field>
         <Field label="Project"><Select value={f.project_id ?? ''} onChange={set('project_id')}><option value="">No project</option>{projects.data?.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select></Field>
-        <MoreOptions open={more} onToggle={() => setMore(m => !m)} what="status, agent, dependencies, notes" className="md:col-span-3" />
+        <MoreOptions open={more} onToggle={() => setMore(m => !m)} what="status, agent, dependencies, completion criteria, notes" className="md:col-span-3" />
         {more && <>
         <Field label="Status"><Select value={f.status} onChange={set('status')}>{EDIT_STATUSES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></Field>
         <Field label="Assigned agent" hint="Optional. An agent can then work on it with “Run with agent”."><Select value={f.assigned_agent_id ?? ''} onChange={set('assigned_agent_id')}><option value="">Unassigned</option>{agents.data?.map((a: any) => <option key={a.id} value={a.id}>{a.name}</option>)}</Select></Field>
@@ -130,6 +133,7 @@ export function TaskEditor({ task, onClose }: { task: any; onClose: () => void }
           <select multiple value={f.depends_on.map(String)} onChange={e => setF({ ...f, depends_on: Array.from(e.target.selectedOptions).map(o => +o.value) })}
             className="h-24 w-full rounded-md border border-line bg-surface px-2 py-1 text-[13px]">{candidates.map((t: any) => <option key={t.id} value={t.id}>{t.title}</option>)}</select>
         </Field>
+        <Field label="Done when" className="md:col-span-3" hint="Completion criteria. Agents report against them; you check them before marking the task done."><Textarea rows={2} value={f.criteria ?? ''} onChange={set('criteria')} /></Field>
         {!isNew && <Field label={`Progress · ${f.progress}%`} className="md:col-span-3"><input type="range" min={0} max={100} step={5} value={f.progress} onChange={set('progress')} className="w-full accent-[#8b5cf6]" /></Field>}
         <Field label="Notes" className="md:col-span-3"><Textarea rows={3} value={f.notes} onChange={set('notes')} /></Field>
         </>}
@@ -147,14 +151,17 @@ function TaskDrawer({ id, onClose, onEdit }: { id: number; onClose: () => void; 
   const [confirm, setConfirm] = useState(false)
   const del = useMutation({ mutationFn: () => api.del(`/tasks/${id}`), onSuccess: () => { toast('Task deleted'); qc.invalidateQueries({ queryKey: ['tasks'] }); onClose() } })
   const status = useMutation({ mutationFn: (s: string) => api.patch(`/tasks/${id}`, { status: s }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['tasks'] }); qc.invalidateQueries({ queryKey: ['task', id] }) } })
+  const [runAgent, setRunAgent] = useState('')
+  const refresh = () => { qc.invalidateQueries({ queryKey: ['tasks'] }); qc.invalidateQueries({ queryKey: ['task', id] }) }
   const execute = useMutation({
-    mutationFn: () => {
-      const t = q.data
-      const agent = agents.data?.find((a: any) => a.id === t.assigned_agent_id) ?? agents.data?.find((a: any) => a.slug === 'execution')
-      return api.post(`/agents/${agent.id}/run`, { input: `Work on task #${t.id}: ${t.title}\n${t.description}\nUpdate the task status and progress as you go.`, task_id: t.id, project_id: t.project_id })
-    },
-    onSuccess: () => toast('Agent started on this task'), onError: (e: Error) => toast(e.message, 'error'),
+    mutationFn: () => api.post(`/tasks/${id}/run`, { agent_id: runAgent ? +runAgent : undefined }),
+    onSuccess: () => { toast('Agent started. Its result will appear here for you to review'); refresh() }, onError: (e: Error) => toast(e.message, 'error'),
   })
+  const breakdown = useMutation({
+    mutationFn: () => api.post(`/tasks/${id}/breakdown`),
+    onSuccess: (r: any[]) => { toast(`${r.length} subtasks suggested. Approve the ones you want`); refresh() }, onError: (e: Error) => toast(e.message, 'error'),
+  })
+  const decide = useMutation({ mutationFn: ({ sid, ok }: { sid: number; ok: boolean }) => api.post(`/tasks/${sid}/${ok ? 'approve' : 'reject'}`), onSuccess: refresh })
   const t = q.data
   return (
     <Drawer open onClose={onClose} title={t?.title ?? 'Task'} actions={t && <>
@@ -173,13 +180,33 @@ function TaskDrawer({ id, onClose, onEdit }: { id: number; onClose: () => void; 
             ['Project', t.project_id ? <Link className="text-accent hover:underline" to={`/projects/${t.project_id}`}>{projects.data?.find((p: any) => p.id === t.project_id)?.name ?? `#${t.project_id}`}</Link> : '—'],
             ['Agent', agents.data?.find((a: any) => a.id === t.assigned_agent_id)?.name ?? '—'], ['Progress', `${t.progress}%`],
             ['Created by', t.created_by], ['Completed', t.completed_at ? datetime(t.completed_at) : '—']]} />
-          <Button icon={<Sparkles className="size-4" />} disabled={t.status === 'proposed' || t.status === 'done'} loading={execute.isPending} onClick={() => execute.mutate()}>Run with agent</Button>
-          {t.dependencies.length > 0 && <section><SectionTitle>Depends on</SectionTitle><ul className="space-y-1.5">{t.dependencies.map((d: any) => <li key={d.id} className="flex items-center gap-2 text-[13px]"><StatusBadge status={d.status} />{d.title}</li>)}</ul></section>}
-          {t.subtasks.length > 0 && <section><SectionTitle>Subtasks</SectionTitle><ul className="space-y-1.5">{t.subtasks.map((d: any) => <li key={d.id} className="flex items-center gap-2 text-[13px]"><StatusBadge status={d.status} />{d.title}</li>)}</ul></section>}
+          {t.criteria && <section><SectionTitle>Done when</SectionTitle><p className="whitespace-pre-wrap text-[13.5px] text-ink-2">{t.criteria}</p></section>}
+          {!['proposed', 'done', 'cancelled', 'rejected'].includes(t.status) && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Select className="h-9 w-48 text-[13px]" aria-label="Agent to run this task" value={runAgent || t.assigned_agent_id || ''} onChange={e => setRunAgent(e.target.value)}>
+                <option value="">Choose an agent…</option>{agents.data?.filter((a: any) => a.status === 'active').map((a: any) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              </Select>
+              <Button icon={<Sparkles className="size-4" />} disabled={!(runAgent || t.assigned_agent_id) || t.dependencies.some((d: any) => !['done', 'cancelled'].includes(d.status))}
+                loading={execute.isPending} onClick={() => execute.mutate()}>Run with agent</Button>
+              <Button variant="ghost" icon={<ListTree className="size-4" />} loading={breakdown.isPending} onClick={() => breakdown.mutate()}>Break down</Button>
+            </div>)}
+          {t.runs.length > 0 && <section><SectionTitle>Agent work</SectionTitle><ul className="space-y-2">{t.runs.map((r: any) => (
+            <li key={r.id} className="rounded-md border border-line p-3 text-[13px]">
+              <div className="mb-1 flex items-center gap-2"><StatusBadge status={r.status} /><span className="text-muted">{agents.data?.find((a: any) => a.id === r.agent_id)?.name} · {datetime(r.created_at)}</span>
+                <Link to={`/agents/${r.agent_id}?run=${r.id}`} className="ml-auto text-[12px] text-accent-ink hover:underline">Open run</Link></div>
+              {(r.output || r.error) && <p className={cx('line-clamp-4 whitespace-pre-wrap', r.error ? 'text-bad' : 'text-ink-2')}>{r.error || r.output}</p>}
+              {r.status === 'completed' && t.status !== 'done' && <p className="mt-1.5 text-[12px] text-muted">Check the result against “Done when” before marking the task completed.</p>}
+            </li>))}</ul></section>}
+          {t.dependencies.length > 0 && <section><SectionTitle>Depends on</SectionTitle><ul className="space-y-1.5">{t.dependencies.map((d: any) => <li key={d.id} className="flex items-center gap-2 text-[13px]"><StatusBadge status={d.status} /><Link to={`/tasks?open=${d.id}`} className="hover:underline">{d.title}</Link></li>)}</ul></section>}
+          {t.blocks.length > 0 && <section><SectionTitle>Blocks</SectionTitle><ul className="space-y-1.5">{t.blocks.map((d: any) => <li key={d.id} className="flex items-center gap-2 text-[13px]"><StatusBadge status={d.status} /><Link to={`/tasks?open=${d.id}`} className="hover:underline">{d.title}</Link></li>)}</ul></section>}
+          {t.subtasks.length > 0 && <section><SectionTitle>Subtasks</SectionTitle><ul className="space-y-1.5">{t.subtasks.map((d: any) => (
+            <li key={d.id} className="flex items-center gap-2 text-[13px]"><StatusBadge status={d.status} /><Link to={`/tasks?open=${d.id}`} className="min-w-0 flex-1 truncate hover:underline">{d.title}</Link>
+              {d.status === 'proposed' && <><Button size="sm" variant="ghost" onClick={() => decide.mutate({ sid: d.id, ok: false })}>Reject</Button><Button size="sm" variant="primary" onClick={() => decide.mutate({ sid: d.id, ok: true })}>Approve</Button></>}
+            </li>))}</ul></section>}
           {t.notes && <section><SectionTitle>Notes</SectionTitle><p className="whitespace-pre-wrap text-[13.5px] text-ink-2">{t.notes}</p></section>}
           <section><SectionTitle>History</SectionTitle>
             <ol className="space-y-2 border-l border-line pl-4 text-[12.5px]">{[...t.history].reverse().map((h: any, i: number) => (
-              <li key={i}><span className="text-muted">{datetime(h.at)} · {h.by}</span><div className="text-ink-2">{h.event ?? Object.entries(h.changes ?? {}).map(([k, v]) => `${k} → ${v}`).join(', ')}</div></li>))}</ol>
+              <li key={i}><span className="text-muted">{datetime(h.at)} · {h.by}</span><div className="text-ink-2">{h.event === 'due_notified' ? 'Due-date reminder sent' : h.event ?? Object.entries(h.changes ?? {}).map(([k, v]) => `${k} → ${v}`).join(', ')}</div></li>))}</ol>
           </section>
         </div>
       )}

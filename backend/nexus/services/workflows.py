@@ -22,6 +22,10 @@ ACTION_TYPES = ["create_task", "create_memory", "run_agent", "notify", "run_tool
 OPS = ["equals", "not_equals", "contains", "exists"]
 
 
+# What an event or scheduled run carries; conditions can only test these (data.* for event details).
+PAYLOAD_FIELDS = ("type", "summary", "entity_type", "entity_id", "actor", "level", "data", "at")
+
+
 def _field(payload: dict, path: str):
     cur = payload
     for part in path.split("."):
@@ -222,10 +226,27 @@ def notify_deadlines(db: Session) -> int:
     return n
 
 
+def archive_expired(db: Session) -> int:
+    """Memory lifecycle: an active memory past its expiry date is archived (kept, restorable), never deleted. Pinned ones stay."""
+    from ..models import Memory
+    from . import memory
+    n = 0
+    for m in db.scalars(select(Memory).where(Memory.status == "active", Memory.pinned.is_(False), Memory.expires_at.is_not(None),
+                                             Memory.expires_at < datetime.now(timezone.utc)).limit(200)):
+        memory.update(db, m, {"status": "archived"}, actor="system")
+        n += 1
+    db.commit()
+    return n
+
+
+HEARTBEAT: dict = {"at": None, "error": None}  # read by system diagnostics
+
+
 def run_due() -> int:
     n = 0
     with SessionLocal() as db:
         notify_deadlines(db)
+        archive_expired(db)
         now = datetime.now(timezone.utc)
         for wf in db.scalars(select(Workflow).where(Workflow.enabled)):
             every = (wf.trigger or {}).get("every_minutes")
@@ -241,6 +262,8 @@ async def scheduler_loop() -> None:
         await asyncio.sleep(30)
         try:
             await asyncio.to_thread(run_due)
-        except Exception:
+            HEARTBEAT.update(at=datetime.now(timezone.utc).isoformat(), error=None)
+        except Exception as e:
+            HEARTBEAT.update(error=str(e)[:300])
             log.exception("scheduler tick failed")
 

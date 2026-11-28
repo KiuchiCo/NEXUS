@@ -1,14 +1,19 @@
-# Graph Report - NEXUS  (2026-11-27)
+# Graph Report - NEXUS  (2026-11-29)
 
 ## Corpus Check
-- 94 files · ~73,791 words
+- 100 files · ~88,577 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 11 file(s) not represented in the graph (top: (none) 4, .ini 1, .mako 1)
 
 ## Summary
-- 1237 nodes · 4425 edges · 59 communities (44 shown, 15 thin omitted)
-- Extraction: 96% EXTRACTED · 4% INFERRED · 0% AMBIGUOUS · INFERRED: 174 edges (avg confidence: 0.93)
+- 1383 nodes · 5215 edges · 59 communities (45 shown, 14 thin omitted)
+- Extraction: 92% EXTRACTED · 8% INFERRED · 0% AMBIGUOUS · INFERRED: 401 edges (avg confidence: 0.94)
 - Token cost: 0 input · 0 output
+
+## Graph Freshness
+- Built from commit: `477f0a0e`
+- Run `git rev-parse HEAD` and compare to check if the graph is stale.
+- Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
 - SPEC.md
@@ -23,73 +28,72 @@
 - 9. KNOWLEDGE GRAPH
 - 10. AI PROVIDER SYSTEM
 - 11. MCP AND TOOL INFRASTRUCTURE
-- extract
+- services/workflows.py
 - .claude/CLAUDE.md
 - get
-- api/documents.py
+- graphify.py
 - get_or_404
-- providers.py
+- seed.py
 - sync
-- get_or_404
+- Agent
 - security.py
 - integrations.py
-- mcp_client.py
-- system.py
-- graphify.py
-- Ctx
+- test_agents.py
+- ai.py
+- NEXUS architecture
+- services/agents.py
 - db
 - nexus
 - Button
 - package.json
 - session
-- run
-- decisions.py
-- security.py
-- Session
+- intelligence.py
 - get_or_404
+- indexing.py
+- get
+- tasks.py
 - sqlalchemy
 - compilerOptions
-- services/workflows.py
-- Session
+- row
+- hub.py
+- tools.py
+- sync
+- test_intelligence.py
+- test_security.py
 - models.py
-- mcp_server.py
+- tokens.py
 - unhandled
-- conftest.py
-- test_platform.py
-- broadcast
-- extract
-- chat
-- create
+- detail
 - nexus-start.sh
 
 ## God Nodes (most connected - your core abstractions)
-1. `get_or_404()` - 80 edges
-2. `row()` - 73 edges
-3. `get()` - 72 edges
-4. `log()` - 68 edges
-5. `Button()` - 67 edges
-6. `useToast()` - 53 edges
-7. `Badge()` - 51 edges
-8. `Loading()` - 51 edges
-9. `cx()` - 50 edges
-10. `Input()` - 48 edges
+1. `get_or_404()` - 93 edges
+2. `row()` - 79 edges
+3. `log()` - 78 edges
+4. `Button()` - 77 edges
+5. `get()` - 77 edges
+6. `Agent` - 71 edges
+7. `useToast()` - 62 edges
+8. `Badge()` - 60 edges
+9. `Memory` - 57 edges
+10. `Loading()` - 57 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `Mandatory Graphify-first workflow` --references--> `log()`  [INFERRED]
-  CLAUDE.md → backend/nexus/events.py
+- `Memory system` --references--> `find_similar()`  [INFERRED]
+  docs/ARCHITECTURE.md → backend/nexus/services/memory.py
+- `Database (Alembic migrations in `backend/migrations`)` --references--> `sync()`  [INFERRED]
+  docs/ARCHITECTURE.md → backend/nexus/services/records.py
 - `Claude Code workflow (mandatory, mirrored in CLAUDE.md)` --references--> `sync()`  [INFERRED]
   GRAPHIFY_GUIDE.md → backend/nexus/services/records.py
-- `External agents (MCP)` --references--> `codebase_query()`  [INFERRED]
-  README.md → backend/nexus/mcp_server.py
-- `Workflows` --references--> `sync_integration()`  [INFERRED]
-  docs/ARCHITECTURE.md → backend/nexus/api/connectors.py
-- `Conventions and boundaries` --references--> `encrypt()`  [INFERRED]
-  CLAUDE.md → backend/nexus/security.py
+- `Mandatory Graphify-first workflow` --references--> `log()`  [INFERRED]
+  CLAUDE.md → backend/nexus/events.py
+- `Agents and orchestration` --references--> `execute()`  [INFERRED]
+  docs/ARCHITECTURE.md → backend/nexus/services/agents.py
 
 ## Import Cycles
 - None detected.
 
-## Communities (59 total, 15 thin omitted)
+## Communities (59 total, 14 thin omitted)
 
 ### Community 0 - "SPEC.md"
 Cohesion: 0.12
@@ -139,57 +143,57 @@ Nodes (4): 10.1 Provider configuration, 10.2 Model routing, 10.3 Provider error 
 Cohesion: 0.50
 Nodes (4): 11.1 Tool registry, 11.2 Tool permissions, 11.3 MCP management, 11. MCP AND TOOL INFRASTRUCTURE
 
-### Community 12 - "extract"
-Cohesion: 0.21
-Nodes (8): context_preview(), Preview, download(), extract_memories(), summarize(), render(), is_external(), route()
+### Community 12 - "services/workflows.py"
+Cohesion: 0.17
+Nodes (18): Tool, run_tool(), advance(), archive_expired(), _do(), _event_worker(), _field(), matches() (+10 more)
 
 ### Community 14 - "get"
-Cohesion: 0.06
-Nodes (61): catalog(), kinds(), detail(), detail(), link(), codebase(), codebase_node(), create_edge() (+53 more)
+Cohesion: 0.12
+Nodes (35): detail(), codebase(), codebase_node(), create_edge(), create_entity(), delete_edge(), delete_entity(), EdgeIn (+27 more)
 
-### Community 15 - "api/documents.py"
-Cohesion: 0.22
-Nodes (7): page(), DocPatch, LinkIn, list_documents(), list_memories(), MemorySource, MemoryVersion
+### Community 15 - "graphify.py"
+Cohesion: 0.16
+Nodes (13): binary(), changed_since_graph(), codebase_graph(), _kind(), _load(), node_detail(), query(), _run() (+5 more)
 
 ### Community 16 - "get_or_404"
-Cohesion: 0.15
-Nodes (34): chat_test(), ChatTest, create_integration(), create_mcp(), create_provider(), executions(), _i(), IntegrationIn (+26 more)
+Cohesion: 0.06
+Nodes (71): catalog(), chat_test(), ChatTest, create_integration(), create_mcp(), create_provider(), delete_mcp(), delete_provider() (+63 more)
 
-### Community 17 - "providers.py"
-Cohesion: 0.25
-Nodes (12): Provider, _anthropic_client(), base_url(), _chat_anthropic(), _chat_google(), _chat_openai(), check(), _http() (+4 more)
+### Community 17 - "seed.py"
+Cohesion: 0.20
+Nodes (6): bind_loop(), lifespan(), _detect_ollama(), run(), specs_for(), sync_registry()
 
 ### Community 18 - "sync"
-Cohesion: 0.06
-Nodes (40): approve(), bulk(), Bulk, conflict(), create(), delete(), MemoryIn, MemoryPatch (+32 more)
+Cohesion: 0.08
+Nodes (44): approve(), bulk(), Bulk, conflict(), consolidation(), create(), delete(), detail() (+36 more)
 
-### Community 19 - "get_or_404"
-Cohesion: 0.21
-Nodes (16): AgentIn, AgentPatch, cancel(), create(), delete(), detail(), list_agents(), meta() (+8 more)
+### Community 19 - "Agent"
+Cohesion: 0.14
+Nodes (27): AgentIn, AgentPatch, cancel(), create(), delete(), detail(), list_agents(), meta() (+19 more)
 
 ### Community 20 - "security.py"
-Cohesion: 0.09
-Nodes (24): change_password(), Creds, login(), me(), PasswordChange, setup(), status(), add_client() (+16 more)
+Cohesion: 0.16
+Nodes (18): change_password(), Creds, login(), me(), PasswordChange, setup(), status(), User (+10 more)
 
 ### Community 21 - "integrations.py"
-Cohesion: 0.09
-Nodes (25): upload(), extract(), store(), upload_dir(), upsert_text(), email_verify(), _files_root(), files_sync() (+17 more)
+Cohesion: 0.05
+Nodes (31): extract(), store(), upload_dir(), upsert_text(), email_verify(), _files_root(), files_sync(), files_verify() (+23 more)
 
-### Community 22 - "mcp_client.py"
-Cohesion: 0.25
-Nodes (11): delete_mcp(), McpServer, Tool, call(), _call(), discover(), _list(), remove_tools() (+3 more)
+### Community 22 - "test_agents.py"
+Cohesion: 0.40
+Nodes (9): ToolExecution, _run(), test_agent_created_tasks_are_proposed(), test_agent_uses_context_and_tools(), test_cancellation_stops_before_next_model_call(), test_consequential_tool_requires_approval(), test_delegation_and_depth_limit(), test_no_provider_fails_clearly() (+1 more)
 
-### Community 23 - "system.py"
-Cohesion: 0.17
-Nodes (13): router(), reindex(), suggest(), list_tasks(), _validate_refs(), get_db(), Agent, Conversation (+5 more)
+### Community 23 - "ai.py"
+Cohesion: 0.08
+Nodes (20): Ask, context_preview(), conversation(), ConvIn, ConvPatch, create_conversation(), delete_conversation(), extract_from_conversation() (+12 more)
 
-### Community 24 - "graphify.py"
+### Community 24 - "NEXUS architecture"
 Cohesion: 0.07
-Nodes (29): graphify_status(), binary(), changed_since_graph(), codebase_graph(), _kind(), _load(), node_detail(), query() (+21 more)
+Nodes (24): codebase_query(), Agents and orchestration, Database (Alembic migrations in `backend/migrations`), Integrations, Known limitations, Memory system, Model providers, NEXUS architecture (+16 more)
 
-### Community 25 - "Ctx"
-Cohesion: 0.07
-Nodes (57): _run_brief(), send(), codebase_query(), AgentRun, Message, ToolExecution, redact(), cancel() (+49 more)
+### Community 25 - "services/agents.py"
+Cohesion: 0.05
+Nodes (30): add_client(), broadcast(), _drop_events(), _flush_events(), _pending(), remove_client(), _wants(), ws() (+22 more)
 
 ### Community 26 - "db"
 Cohesion: 0.12
@@ -197,7 +201,7 @@ Nodes (16): environment, healthcheck, image, ports, restart, volumes, POSTGRES_D
 
 ### Community 30 - "Button"
 Cohesion: 0.06
-Nodes (176): App(), Logo(), NAV, NewMenu(), Notifications(), Palette(), Shell(), UserMenu() (+168 more)
+Nodes (196): App(), ActionCentre(), BRIEF_KINDS, BriefingPanel(), BriefingView(), BriefKind, KIND_LABEL, KIND_TONE (+188 more)
 
 ### Community 31 - "package.json"
 Cohesion: 0.05
@@ -205,87 +209,91 @@ Nodes (48): dependencies, cytoscape@^3.35.0, @fontsource/playfair-display@^5.3.0
 
 ### Community 32 - "session"
 Cohesion: 0.12
-Nodes (17): actor(), create_memory(), create_task(), get_document(), get_memory(), graph_relationships(), list_decisions(), list_tasks() (+9 more)
+Nodes (18): actor(), create_memory(), create_task(), get_document(), get_memory(), graph_relationships(), list_decisions(), list_tasks() (+10 more)
 
-### Community 34 - "decisions.py"
-Cohesion: 0.28
-Nodes (7): create(), DecisionIn, DecisionPatch, delete(), list_decisions(), update(), Decision
+### Community 33 - "intelligence.py"
+Cohesion: 0.14
+Nodes (22): ActionState, actions(), analyse_decision(), apply_plan(), ask(), breakdown(), briefing(), _bullets() (+14 more)
 
-### Community 35 - "security.py"
-Cohesion: 0.09
-Nodes (10): search(), status(), Settings, SearchIndex, embed(), _hash_embed(), status(), chunk_text() (+2 more)
+### Community 34 - "get_or_404"
+Cohesion: 0.14
+Nodes (17): get_or_404(), page(), executions(), delete(), DocPatch, download(), extract_memories(), extract_tasks() (+9 more)
 
-### Community 36 - "Session"
-Cohesion: 0.24
-Nodes (7): activity(), _agent_activity(), graphify_update(), notifications(), put_setting(), read_all(), read_one()
+### Community 35 - "indexing.py"
+Cohesion: 0.17
+Nodes (9): embed(), _hash_embed(), chunk_text(), index(), _recency(), search(), similar_pairs(), unindex() (+1 more)
 
-### Community 37 - "get_or_404"
-Cohesion: 0.10
-Nodes (19): delete_conversation(), get_or_404(), delete_provider(), disconnect(), delete(), update(), delete(), export() (+11 more)
+### Community 36 - "get"
+Cohesion: 0.11
+Nodes (23): search(), suggest(), activity(), _agent_activity(), dashboard(), diagnostics(), export(), get_settings() (+15 more)
+
+### Community 37 - "tasks.py"
+Cohesion: 0.21
+Nodes (15): apply_task_update(), approve(), breakdown(), create(), delete(), detail(), list_tasks(), reject() (+7 more)
 
 ### Community 38 - "sqlalchemy"
-Cohesion: 0.17
-Nodes (4): run_migrations_offline(), run_migrations_online(), upgrade(), upgrade()
+Cohesion: 0.27
+Nodes (3): upgrade(), upgrade(), upgrade()
 
 ### Community 39 - "compilerOptions"
 Cohesion: 0.13
 Nodes (14): compilerOptions, isolatedModules, jsx, lib, module, moduleResolution, noEmit, noUnusedLocals (+6 more)
 
-### Community 42 - "services/workflows.py"
-Cohesion: 0.08
-Nodes (34): Action, approve(), create(), _decide(), delete(), detail(), list_approvals(), list_workflows() (+26 more)
+### Community 40 - "row"
+Cohesion: 0.19
+Nodes (21): row(), Action, approve(), create(), _decide(), delete(), detail(), draft() (+13 more)
 
-### Community 45 - "Session"
+### Community 41 - "hub.py"
 Cohesion: 0.16
-Nodes (11): Ask, conversation(), ConvIn, ConvPatch, create_conversation(), extract_from_conversation(), list_conversations(), purge_transient() (+3 more)
+Nodes (17): actions(), _ai(), apply_plan(), ApplyIn, briefing(), BriefingIn, briefings(), overview() (+9 more)
+
+### Community 42 - "tools.py"
+Cohesion: 0.16
+Nodes (24): Notification, delegate(), _allowed_project(), Ctx, execute(), _node(), _t_create_task(), _t_delegate_to_agent() (+16 more)
+
+### Community 43 - "sync"
+Cohesion: 0.21
+Nodes (13): analyse(), create(), DecisionIn, DecisionPatch, delete(), detail(), follow_up(), FollowUpIn (+5 more)
+
+### Community 44 - "test_intelligence.py"
+Cohesion: 0.15
+Nodes (11): parse_import(), iso(), _project(), test_action_centre_ranks_dismisses_snoozes_and_restores(), test_activity_feed_filters_by_project_and_date(), test_briefing_is_grounded_saved_and_survives_a_provider_failure(), down(), test_decision_history_analysis_follow_up_and_review() (+3 more)
+
+### Community 45 - "test_security.py"
+Cohesion: 0.25
+Nodes (3): test_rate_limit(), test_redact_key_value_pairs(), test_redact_known_secret_formats()
 
 ### Community 46 - "models.py"
-Cohesion: 0.15
-Nodes (9): Base, now(), bind_loop(), ActivityEvent, created(), Notification, Setting, updated() (+1 more)
+Cohesion: 0.13
+Nodes (9): run_migrations_offline(), run_migrations_online(), Settings, Base, now(), created(), SearchIndex, Setting (+1 more)
 
-### Community 47 - "mcp_server.py"
-Cohesion: 0.16
-Nodes (8): create(), hash_token(), list_tokens(), revoke(), TokenIn, verify(), main(), ApiToken
-
-### Community 50 - "conftest.py"
+### Community 47 - "tokens.py"
 Cohesion: 0.21
-Nodes (6): client(), db(), fake_llm(), install(), FakeLLM, migrated()
+Nodes (8): create(), hash_token(), list_tokens(), revoke(), scopes(), TokenIn, verify(), ApiToken
 
-### Community 52 - "broadcast"
-Cohesion: 0.25
-Nodes (5): broadcast(), _drop_events(), _flush_events(), _pending(), _wants()
-
-### Community 53 - "extract"
-Cohesion: 0.18
-Nodes (7): after_run(), work(), extract(), parse(), test_extraction_creates_reviewable_deduplicated_memories(), test_extraction_parse_is_defensive(), test_extraction_uses_the_runs_own_provider()
-
-### Community 55 - "chat"
-Cohesion: 0.29
-Nodes (6): chat(), _gemini_schema(), test_anthropic_message_conversion_groups_tool_results(), test_gemini_schema_strips_unsupported_keys(), test_missing_key_is_a_clear_error(), test_openai_adapter_parses_tool_calls()
-
-### Community 57 - "create"
-Cohesion: 0.29
-Nodes (4): create(), ProjectIn, ProjectPatch, update()
+### Community 57 - "detail"
+Cohesion: 0.19
+Nodes (8): create(), delete(), detail(), list_projects(), progress(), ProjectIn, ProjectPatch, update()
 
 ## Knowledge Gaps
-- **2 isolated node(s):** `PATH`, `nexus`
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 375 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **15 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **2 isolated node(s):** `nexus`, `PATH`
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 422 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **14 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `log()` connect `get_or_404` to `extract`, `get`, `get_or_404`, `sync`, `get_or_404`, `security.py`, `integrations.py`, `system.py`, `graphify.py`, `Ctx`, `decisions.py`, `Session`, `services/workflows.py`, `Session`, `models.py`, `mcp_server.py`, `broadcast`, `extract`, `create`?**
-  _High betweenness centrality (0.038) - this node is a cross-community bridge._
-- **What connects `PATH`, `nexus` to the rest of the system?**
+- **Why does `get_or_404()` connect `get_or_404` to `tasks.py`, `row`, `hub.py`, `sync`, `get`, `tokens.py`, `get_or_404`, `sync`, `Agent`, `ai.py`, `detail`?**
+  _High betweenness centrality (0.030) - this node is a cross-community bridge._
+- **What connects `nexus`, `PATH` to the rest of the system?**
   _2 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `SPEC.md` be split into smaller, more focused modules?**
   _Cohesion score 0.11764705882352941 - nodes in this community are weakly interconnected._
-- **Why does `get_or_404()` connect `get_or_404` to `decisions.py`, `services/workflows.py`, `extract`, `Session`, `get`, `api/documents.py`, `get_or_404`, `mcp_server.py`, `sync`, `get_or_404`, `integrations.py`, `mcp_client.py`, `system.py`, `Ctx`, `create`?**
-  _High betweenness centrality (0.028) - this node is a cross-community bridge._
+- **Why does `log()` connect `get_or_404` to `intelligence.py`, `get_or_404`, `get`, `tasks.py`, `row`, `hub.py`, `tools.py`, `sync`, `services/workflows.py`, `get`, `tokens.py`, `sync`, `Agent`, `security.py`, `ai.py`, `detail`, `services/agents.py`?**
+  _High betweenness centrality (0.029) - this node is a cross-community bridge._
 - **Should `20. IMPLEMENTATION SEQUENCE` be split into smaller, more focused modules?**
   _Cohesion score 0.14285714285714285 - nodes in this community are weakly interconnected._
-- **Why does `row()` connect `get_or_404` to `decisions.py`, `Session`, `get_or_404`, `services/workflows.py`, `Session`, `get`, `api/documents.py`, `get_or_404`, `mcp_server.py`, `sync`, `integrations.py`, `system.py`, `Ctx`, `create`?**
-  _High betweenness centrality (0.022) - this node is a cross-community bridge._
+- **Why does `Agent` connect `Agent` to `intelligence.py`, `get_or_404`, `get`, `tasks.py`, `row`, `hub.py`, `tools.py`, `sync`, `services/workflows.py`, `test_intelligence.py`, `models.py`, `get_or_404`, `seed.py`, `test_agents.py`, `ai.py`, `detail`, `services/agents.py`?**
+  _High betweenness centrality (0.023) - this node is a cross-community bridge._
 - **Should `7.3 Specialised agents` be split into smaller, more focused modules?**
   _Cohesion score 0.14285714285714285 - nodes in this community are weakly interconnected._

@@ -3,7 +3,7 @@ import { useDebounced } from '../lib/format'
 import { LinkDialog } from './Decisions'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Archive, Brain, Check, GitMerge, Link2, Pencil, Pin, PinOff, Plus, Search, Tag, Trash2, X } from 'lucide-react'
+import { Archive, ArchiveRestore, BadgeCheck, Brain, Check, GitMerge, Link2, Pencil, Pin, PinOff, Plus, Scissors, Search, Tag, Trash2, Upload, X } from 'lucide-react'
 import { api } from '../lib/api'
 import { ago, datetime, hrefFor } from '../lib/format'
 import { Badge, Button, Card, Confirm, Dialog, MoreOptions, Drawer, EmptyState, ErrorState, Field, IconButton, Input, Loading, Meta,
@@ -24,7 +24,10 @@ export default function MemoryPage() {
   const [sel, setSel] = useState<number[]>([])
   const [editing, setEditing] = useState<any | null>(null)
   const openId = params.get('open')
+  const [importing, setImporting] = useState(false)
   useEffect(() => { if (params.get('new')) { setEditing({}); setParams({}, { replace: true }) } }, [params, setParams])
+  // ?status=proposed|needs_review from the Action Centre opens the browse list on that queue.
+  useEffect(() => { const st = params.get('status'); if (st) { setFilters(f => ({ ...f, status: st })); setTab('browse'); setParams({}, { replace: true }) } }, [params, setParams])
 
   const stats = useQuery({ queryKey: ['memories', 'stats'], queryFn: () => api.get('/memory/stats') })
   const list = useQuery({ queryKey: ['memories', filters], queryFn: () => api.get('/memory', { ...filters, limit: 100 }) })
@@ -34,7 +37,9 @@ export default function MemoryPage() {
     <>
       <PageHeader eyebrow="Knowledge" title="Memory"
         description="Everything NEXUS knows about you and your work. Saved facts, preferences and decisions here are used to answer your questions. Chats are only remembered when you choose to save them."
-        actions={<Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditing({})}>Remember something</Button>} />
+        actions={<><Button icon={<Upload className="size-4" />} onClick={() => setImporting(true)}>Import</Button>
+          <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditing({})}>Remember something</Button></>} />
+      {importing && <ImportDialog onClose={() => setImporting(false)} />}
 
       <Tabs value={tab} onChange={setTab} tabs={[{ id: 'browse', label: 'Browse', count: stats.data ? stats.data.total - (stats.data.by_layer?.episodic ?? 0) : undefined }, { id: 'consolidate', label: 'Review & consolidate', count: review || undefined }]} />
 
@@ -161,12 +166,16 @@ function MemoryDrawer({ id, onClose, onEdit }: { id: number; onClose: () => void
   const patch = useMutation({ mutationFn: (b: any) => api.patch(`/memory/${id}`, b), onSuccess: done('Updated'), onError: (e: Error) => toast(e.message, 'error') })
   const approve = useMutation({ mutationFn: () => api.post(`/memory/${id}/approve`), onSuccess: done('Approved — now part of the shared brain') })
   const del = useMutation({ mutationFn: () => api.del(`/memory/${id}`), onSuccess: () => { done('Memory deleted')(); onClose() } })
+  const [splitting, setSplitting] = useState(false)
   const m = q.data
   return (
     <Drawer open onClose={onClose} title={m?.title ?? 'Memory'} actions={m && <>
       <IconButton label={m.pinned ? 'Unpin' : 'Pin'} onClick={() => patch.mutate({ pinned: !m.pinned })}>{m.pinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}</IconButton>
+      <IconButton label={m.verified ? 'Mark unverified' : 'Mark verified'} onClick={() => patch.mutate({ verified: !m.verified })}><BadgeCheck className={m.verified ? 'size-4 text-ok' : 'size-4'} /></IconButton>
       <IconButton label="Edit" onClick={() => onEdit(m)}><Pencil className="size-4" /></IconButton>
-      {m.status !== 'archived' && <IconButton label="Archive" onClick={() => patch.mutate({ status: 'archived' })}><Archive className="size-4" /></IconButton>}
+      <IconButton label="Split into several memories" onClick={() => setSplitting(true)}><Scissors className="size-4" /></IconButton>
+      {m.status !== 'archived' ? <IconButton label="Archive" onClick={() => patch.mutate({ status: 'archived' })}><Archive className="size-4" /></IconButton>
+        : <IconButton label="Restore" onClick={() => patch.mutate({ status: 'active' })}><ArchiveRestore className="size-4" /></IconButton>}
       <IconButton label="Delete" onClick={() => setConfirm(true)}><Trash2 className="size-4" /></IconButton>
     </>}>
       {q.isLoading ? <Loading /> : q.isError ? <ErrorState error={q.error} /> : (
@@ -179,7 +188,8 @@ function MemoryDrawer({ id, onClose, onEdit }: { id: number; onClose: () => void
           )}
           <p className="whitespace-pre-wrap text-[14px] leading-relaxed text-ink-2">{m.content}</p>
           <div className="flex flex-wrap gap-1.5">{m.tags.map((t: string) => <Badge key={t}>#{t}</Badge>)}</div>
-          <Meta items={[['Category', <Badge tone="cyan">{m.category}</Badge>], ['Layer', m.layer], ['Type', m.type], ['Status', <StatusBadge status={m.status} />], ['Importance', `${m.importance}/5`],
+          <Meta items={[['Category', <Badge tone="cyan">{m.category}</Badge>], ['Layer', m.layer], ['Type', m.type], ['Status', <StatusBadge status={m.status} />],
+            ['Verified', m.verified ? <Badge tone="green">verified by you</Badge> : 'not yet'], ['Used by agents', m.usage.runs ? `${m.usage.runs} run(s), last ${ago(m.usage.last_used)}` : 'not yet'], ['Importance', `${m.importance}/5`],
             ['Confidence', `${Math.round(m.confidence * 100)}%`], ['Privacy', m.privacy],
             ['Project', m.project ? <Link className="text-accent hover:underline" to={`/projects/${m.project.id}`}>{m.project.name}</Link> : '—'],
             ['Created', `${datetime(m.created_at)} by ${m.created_by}`], ['Updated', datetime(m.updated_at)], ['Expires', m.expires_at ? datetime(m.expires_at) : 'never']]} />
@@ -226,6 +236,7 @@ function MemoryDrawer({ id, onClose, onEdit }: { id: number; onClose: () => void
         </div>
       )}
       {linking && <LinkDialog from={{ type: 'memory', id }} onClose={() => { setLinking(false); qc.invalidateQueries({ queryKey: ['memory', id] }) }} />}
+      {splitting && m && <SplitDialog m={m} onClose={() => setSplitting(false)} />}
       <Confirm open={confirm} onClose={() => setConfirm(false)} onConfirm={() => del.mutate()} loading={del.isPending} title="Delete memory?">
         This permanently removes the memory, its history, sources and graph connections. Archive it instead if you may need it later.
       </Confirm>
@@ -305,5 +316,82 @@ function BulkBar({ ids, categories, onDone }: { ids: number[]; categories: strin
       <button className="ml-auto text-muted hover:text-ink" onClick={onDone} aria-label="Clear selection"><X className="size-4" /></button>
       <Confirm open={confirm} onClose={() => setConfirm(false)} onConfirm={() => { setConfirm(false); run.mutate({ action: 'delete' }) }} title={`Delete ${ids.length} memories?`}>They are permanently removed with their history and graph links.</Confirm>
     </div>
+  )
+}
+
+function SplitDialog({ m, onClose }: { m: any; onClose: () => void }) {
+  const [parts, setParts] = useState<string[]>(() => { const p = m.content.split(/\n\s*\n|(?<=[.!?])\s+(?=[A-Z])/).map((x: string) => x.trim()).filter(Boolean); return p.length >= 2 ? p : [m.content, ''] })
+  const qc = useQueryClient()
+  const toast = useToast()
+  const split = useMutation({ mutationFn: () => api.post(`/memory/${m.id}/split`, { parts: parts.filter(p => p.trim()).map(content => ({ content })) }),
+    onSuccess: (r: any[]) => { toast(`Split into ${r.length} memories; the original is archived`); qc.invalidateQueries({ queryKey: ['memories'] }); qc.invalidateQueries({ queryKey: ['memory'] }); onClose() },
+    onError: (e: Error) => toast(e.message, 'error') })
+  return (
+    <Dialog open onClose={onClose} title="Split memory" wide
+      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" disabled={parts.filter(p => p.trim()).length < 2} loading={split.isPending} onClick={() => split.mutate()}>Split</Button></>}>
+      <div className="space-y-3">
+        <p className="text-[13px] text-muted">Each part becomes its own memory with the same category, project and sources. The original is archived, not deleted.</p>
+        {parts.map((p, i) => <div key={i} className="flex gap-2"><Textarea rows={2} value={p} aria-label={`Part ${i + 1}`} onChange={e => setParts(ps => ps.map((x, j) => j === i ? e.target.value : x))} />
+          <IconButton label="Remove part" onClick={() => setParts(ps => ps.filter((_, j) => j !== i))}><X className="size-4" /></IconButton></div>)}
+        <Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => setParts(ps => [...ps, ''])}>Add part</Button>
+      </div>
+    </Dialog>
+  )
+}
+
+function ImportDialog({ onClose }: { onClose: () => void }) {
+  const [format, setFormat] = useState<'markdown' | 'json' | 'csv' | 'text'>('markdown')
+  const [data, setData] = useState('')
+  const [source, setSource] = useState('pasted notes')
+  const [projectId, setProjectId] = useState('')
+  const [keep, setKeep] = useState<boolean[]>([])
+  const projects = useQuery({ queryKey: ['projects'], queryFn: () => api.get('/projects') })
+  const qc = useQueryClient()
+  const toast = useToast()
+  const preview = useMutation({ mutationFn: () => api.post('/memory/import/preview', { format, data }),
+    onSuccess: r => setKeep(r.items.map((it: any) => !it.duplicate)), onError: (e: Error) => toast(e.message, 'error') })
+  const run = useMutation({
+    mutationFn: () => api.post('/memory/import', { items: preview.data.items.filter((_: any, i: number) => keep[i]), source, project_id: projectId ? +projectId : undefined }),
+    onSuccess: r => { toast(`Imported ${r.created} memories`); qc.invalidateQueries({ queryKey: ['memories'] }); onClose() }, onError: (e: Error) => toast(e.message, 'error') })
+  const file = async (f?: File) => {
+    if (!f) return
+    if (f.size > 400_000) { toast('That file is over 400 KB. Upload it under Documents instead', 'error'); return }
+    setData(await f.text()); setSource(f.name)
+    const ext = f.name.split('.').pop()?.toLowerCase()
+    setFormat(ext === 'json' ? 'json' : ext === 'csv' ? 'csv' : ext === 'md' || ext === 'markdown' ? 'markdown' : 'text')
+  }
+  const items = preview.data?.items ?? []
+  return (
+    <Dialog open onClose={onClose} title="Import memories" wide
+      footer={!preview.data ? <><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!data.trim()} loading={preview.isPending} onClick={() => preview.mutate()}>Preview</Button></>
+        : <><Button variant="ghost" onClick={() => preview.reset()}>Back</Button><Button variant="primary" disabled={!keep.some(Boolean)} loading={run.isPending} onClick={() => run.mutate()}>Import {keep.filter(Boolean).length}</Button></>}>
+      {!preview.data ? (
+        <div className="space-y-4">
+          <p className="text-[13px] text-muted">Bring in exported notes. Markdown is split at headings, text at blank lines, JSON and CSV by row (a “content”, “text” or “note” column). You review every item before anything is stored, and existing memories are never overwritten.</p>
+          <div className="grid gap-3 md:grid-cols-3">
+            <Field label="Format"><Select value={format} onChange={e => setFormat(e.target.value as any)}>{['markdown', 'text', 'json', 'csv'].map(x => <option key={x}>{x}</option>)}</Select></Field>
+            <Field label="Source label" hint="Kept as provenance on each memory."><Input value={source} onChange={e => setSource(e.target.value)} /></Field>
+            <Field label="Project"><Select value={projectId} onChange={e => setProjectId(e.target.value)}><option value="">No project</option>{projects.data?.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select></Field>
+          </div>
+          <input type="file" accept=".md,.markdown,.txt,.json,.csv" aria-label="Choose a file" onChange={e => file(e.target.files?.[0])} className="text-[13px] text-muted file:mr-3 file:rounded-md file:border file:border-line file:bg-raised file:px-3 file:py-1.5 file:text-ink" />
+          <Textarea rows={10} value={data} onChange={e => setData(e.target.value)} placeholder="…or paste here" aria-label="Content to import" />
+        </div>
+      ) : (
+        <div className="space-y-3">
+          <p className="text-[13px] text-muted">{items.length} item(s) found{preview.data.duplicates ? `; ${preview.data.duplicates} look like memories you already have and are unticked` : ''}.</p>
+          <ul className="max-h-[50vh] divide-y divide-line overflow-y-auto rounded-lg border border-line">
+            {items.map((it: any, i: number) => (
+              <li key={i} className="flex gap-3 px-3 py-2.5">
+                <input type="checkbox" checked={keep[i] ?? false} onChange={e => setKeep(k => k.map((x, j) => j === i ? e.target.checked : x))} aria-label={`Import ${it.title}`} className="mt-1 accent-[#8b5cf6]" />
+                <div className="min-w-0 flex-1">
+                  <div className="text-[13.5px] font-medium">{it.title}</div>
+                  <div className="line-clamp-2 text-[12.5px] text-ink-2">{it.content}</div>
+                  {it.duplicate && <div className="mt-1 text-[12px] text-amber">Similar to <Link to={`/memory?open=${it.duplicate.id}`} className="underline">{it.duplicate.title}</Link> ({Math.round(it.duplicate.similarity * 100)}%)</div>}
+                </div>
+              </li>))}
+          </ul>
+        </div>
+      )}
+    </Dialog>
   )
 }

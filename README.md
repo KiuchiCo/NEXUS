@@ -73,15 +73,15 @@ encrypted at rest and never returned to the browser.
 
 | Module | What it does |
 |---|---|
-| Home | First-run “Start here” guide, then a live dashboard: command bar with inline grounded answers, metrics, knowledge-graph preview, agent activity, system health, activity, projects, review queue |
-| Ask NEXUS | Sessions with agents, live step traces, context inspection, insights (risks, gaps, conflicts, related projects), memory extraction |
-| Memory | Layers (episodic / semantic / procedural / project), custom categories, provenance, version history, related memories, linking, bulk actions, consolidation (duplicates, conflicts, outdated) |
+| Home | First-run “Start here” guide, then a live dashboard: command bar with inline grounded answers, approvals waiting for you, *Needs attention* (deadlines, blockers, failures, reviews), metrics, 3D knowledge-graph preview, agents, system health, activity, projects |
+| Intelligence | Where your work stands: overview figures, project health with its reasons, the Action Centre (complete, approve, retry, snooze, dismiss), daily/weekly/project briefings, **Resume work** (continuation records agents pick up), the **planner** (objective → reviewed plan → tasks), recommendations you can dismiss, and Ask NEXUS sessions with context inspection |
+| Memory | Layers (episodic / semantic / procedural / project), custom categories, provenance, version history, verify, split, archive/restore, usage by agents, import (Markdown, text, JSON, CSV) with duplicate preview, automatic archiving on expiry, consolidation (duplicates, conflicts, outdated) |
 | Knowledge Graph | Interactive Cytoscape graph of runtime knowledge **and** the Graphify codebase graph; filters, search, neighbourhood expansion, path finding, manual relationships |
-| Projects / Tasks / Decisions / Documents | Persistent project context, Kanban + list (backlog → completed), decision log with alternatives and consequences, document ingestion (PDF, DOCX, text, code) with chunked semantic search, summaries and memory extraction |
-| Agents | 11 agents (Orchestrator, Research, Memory, Coding, Planning, Data, Integration, Project, Analyst, Execution, Security), per-agent model, tools, permissions, project and memory scope; runs with full traces |
-| Automations | Templates plus manual / scheduled / event triggers, conditions, actions (tasks, memory, agents, tools, integrations, project updates, Graphify updates) with approval gates |
+| Projects / Tasks / Decisions / Documents | Project health, briefings and planning per project; tasks with dependencies (“waiting on”), completion criteria, AI breakdown into suggested subtasks and “run with agent” with review; decision log with status, review dates, risks, preserved history, AI analysis and follow-up tasks; documents (PDF, DOCX, text, code) with semantic search, summaries, memory and task extraction |
+| Agents | 11 agents (Orchestrator, Research, Memory, Coding, Planning, Data, Integration, Project, Analyst, Execution, Security), per-agent model, tools, permissions, project and memory scope; runs with full traces, the exact context each run saw, retry, save-as-research, and measured performance (duration, tools, approvals, retries, tasks completed) |
+| Automations | Describe one in plain words or start from a template; manual / scheduled / event triggers, validated conditions, actions (tasks, memory, agents, tools, integrations, project updates, Graphify updates) with approval gates |
 | Connections | GitHub, Notion, Google Drive, Google Calendar, Slack, IMAP email, local files; MCP servers; tool registry with approval toggles |
-| Settings | Providers and routing, memory and retrieval, agent limits, Graphify, privacy, access tokens for external agents, notifications, data export, system health |
+| Settings | Providers and routing, memory and retrieval, agent limits, Graphify, privacy, access tokens for external agents, notifications, data export, live system diagnostics with a fix for each problem |
 
 ## External agents (MCP)
 
@@ -99,7 +99,7 @@ Tools: `search_memory`, `get_memory`, `create_memory`, `update_memory`, `search_
 ## Tests
 
 ```bash
-cd backend && uv run pytest          # 60 tests against the real Postgres/pgvector test database (nexus_test)
+cd backend && uv run pytest          # 76 tests against the real Postgres/pgvector test database (nexus_test)
 ```
 
 ```bash

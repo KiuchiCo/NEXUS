@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from .. import events
 from ..db import SessionLocal
-from ..models import Agent, AgentRun, Conversation, Message, Notification
+from ..models import Agent, AgentRun, Conversation, Message, Notification, Task
 from ..security import redact
 from . import context, memory, providers, settings_svc, tools
 
@@ -171,6 +171,9 @@ def _finish(db: Session, run: AgentRun, status: str, *, output: str | None = Non
                entity_type="agent_run", entity_id=run.id, actor=f"agent:{agent.slug}", level=level,
                data={"tokens_in": run.tokens_in, "tokens_out": run.tokens_out, "model": run.model},
                notify=f"{agent.name} run failed" if status == "failed" and settings_svc.get(db, "notifications")["on_failure"] else None)
+    if run.task_id and run.parent_run_id is None and (task := db.get(Task, run.task_id)):
+        # The task keeps its status: the owner reviews the result (Action Centre) before marking it done.
+        task.history = [*task.history, {"at": run.finished_at.isoformat(), "by": f"agent:{agent.slug}", "event": f"run #{run.id} {status}"}]
     if status == "completed" and run.parent_run_id is None:
         memory.record_episode(db, f"{agent.name}: {run.input[:120]}", f"Request: {run.input}\n\nOutcome: {(run.output or '')[:1500]}",
                               project_id=run.project_id, source_type="agent", source_id=agent.id, actor=f"agent:{agent.slug}")

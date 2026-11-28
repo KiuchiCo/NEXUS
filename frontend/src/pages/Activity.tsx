@@ -10,9 +10,10 @@ const DOMAINS = ['', 'memory.', 'task.', 'project.', 'decision.', 'document.', '
 
 export default function Activity() {
   const [tab, setTab] = useState<'events' | 'tools'>('events')
-  const [f, setF] = useState({ type: '', level: '', actor: '', q: '' })
+  const [f, setF] = useState({ type: '', level: '', actor: '', q: '', project_id: '', days: '' })
+  const projects = useQuery({ queryKey: ['projects'], queryFn: () => api.get('/projects') })
   const [page, setPage] = useState(0)
-  const q = useQuery({ queryKey: ['activity', f, page], queryFn: () => api.get('/activity', { ...f, limit: 50, offset: page * 50 }), enabled: tab === 'events' })
+  const q = useQuery({ queryKey: ['activity', f, page], queryFn: () => { const { days, ...rest } = f; return api.get('/activity', { ...rest, since: days ? new Date(Date.now() - +days * 864e5).toISOString() : '', limit: 50, offset: page * 50 }) }, enabled: tab === 'events' })
   const tools = useQuery({ queryKey: ['activity', 'tools', page], queryFn: () => api.get('/tools/executions', { limit: 50, offset: page * 50 }), enabled: tab === 'tools' })
   const data = tab === 'events' ? q : tools
   return (
@@ -25,6 +26,8 @@ export default function Activity() {
             <Input className="pl-9" placeholder="Search summaries" value={f.q} onChange={e => { setF({ ...f, q: e.target.value }); setPage(0) }} /></div>
           <Select className="w-40" value={f.type} onChange={e => { setF({ ...f, type: e.target.value }); setPage(0) }} aria-label="Domain">{DOMAINS.map(d => <option key={d} value={d}>{d ? d.slice(0, -1) : 'All domains'}</option>)}</Select>
           <Select className="w-32" value={f.level} onChange={e => { setF({ ...f, level: e.target.value }); setPage(0) }} aria-label="Level"><option value="">Any level</option><option>info</option><option>warn</option><option>error</option></Select>
+          <Select className="w-44" value={f.project_id} onChange={e => { setF({ ...f, project_id: e.target.value }); setPage(0) }} aria-label="Project"><option value="">All projects</option>{projects.data?.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select>
+          <Select className="w-32" value={f.days} onChange={e => { setF({ ...f, days: e.target.value }); setPage(0) }} aria-label="Date"><option value="">Any time</option><option value="1">Last 24 h</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></Select>
           <Select className="w-36" value={f.actor} onChange={e => { setF({ ...f, actor: e.target.value }); setPage(0) }} aria-label="Actor"><option value="">Any actor</option><option value="user">You</option><option value="agent:">Agents</option><option value="workflow:">Workflows</option><option value="system">System</option></Select>
         </div>
       )}

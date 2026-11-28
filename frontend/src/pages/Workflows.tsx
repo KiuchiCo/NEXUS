@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Play, Plus, Trash2, Workflow as WorkflowIcon, X } from 'lucide-react'
+import { Play, Plus, Sparkles, Trash2, Workflow as WorkflowIcon, X } from 'lucide-react'
 import { api } from '../lib/api'
 import { ago, datetime } from '../lib/format'
 import { Badge, Button, Card, Confirm, Dialog, Drawer, EmptyState, ErrorState, Field, Input, Loading, PageHeader, SectionTitle, Select,
@@ -89,6 +89,10 @@ function WorkflowEditor({ wf, onClose }: { wf: any; onClose: () => void }) {
   const meta = useQuery({ queryKey: ['workflows', 'meta'], queryFn: () => api.get('/workflows/meta') })
   const [f, setF] = useState<any>({ name: '', description: '', enabled: true, trigger: { type: 'manual' }, conditions: [], actions: [{ type: 'notify', params: {}, requires_approval: false }], ...wf })
   const [confirm, setConfirm] = useState(false)
+  const [ask, setAsk] = useState('')
+  const [problems, setProblems] = useState<string[]>([])
+  const draft = useMutation({ mutationFn: () => api.post('/workflows/draft', { request: ask }),
+    onSuccess: d => { const { problems: p, model: _m, ...wf } = d; setProblems(p); setF({ ...f, ...wf }) }, onError: (e: Error) => setProblems([e.message]) })
   // Pick real things by name instead of typing ids.
   const pick: Record<string, any> = { agents: useQuery({ queryKey: ['agents'], queryFn: () => api.get('/agents') }),
     projects: useQuery({ queryKey: ['projects'], queryFn: () => api.get('/projects') }), integrations: useQuery({ queryKey: ['integrations'], queryFn: () => api.get('/integrations') }) }
@@ -110,7 +114,15 @@ function WorkflowEditor({ wf, onClose }: { wf: any; onClose: () => void }) {
         <Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!f.name.trim() || !f.actions.length} loading={save.isPending} onClick={() => save.mutate()}>Save automation</Button></>}>
       <div className="space-y-6">
         {isNew && !f.name && <section>
-          <div className="mb-2 text-[13px] font-medium">Start from a template</div>
+          <div className="mb-2 text-[13px] font-medium">Describe it in your own words</div>
+          <div className="flex gap-2"><Input value={ask} onChange={e => setAsk(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && ask.trim().length > 4) draft.mutate() }}
+            placeholder="e.g. Every Monday morning, ask the Project Agent for a status brief and notify me" aria-label="Describe the automation" />
+            <Button loading={draft.isPending} disabled={ask.trim().length < 5} icon={<Sparkles className="size-3.5" />} onClick={() => draft.mutate()}>Draft</Button></div>
+          <div className="mt-1 text-[12px] text-muted">NEXUS drafts the trigger, conditions and steps. You review them here; it is saved switched off.</div>
+        </section>}
+        {problems.length > 0 && <div className="rounded-md border border-amber/35 bg-amber-soft px-3 py-2 text-[12.5px]">{problems.map((p, i) => <div key={i}>{p}</div>)}</div>}
+        {isNew && !f.name && <section>
+          <div className="mb-2 text-[13px] font-medium">Or start from a template</div>
           <div className="grid gap-2 md:grid-cols-3">{TEMPLATES.map(t => (
             <button key={t.name} type="button" onClick={() => setF({ ...f, ...structuredClone(t) })} className="rounded-lg border border-line bg-raised/60 p-3 text-left hover:border-[#a78bfa]/50">
               <div className="text-[13.5px] font-medium">{t.name}</div><div className="mt-0.5 text-[12px] text-muted">{t.description}</div></button>))}</div>
@@ -136,9 +148,10 @@ function WorkflowEditor({ wf, onClose }: { wf: any; onClose: () => void }) {
           </div>
         </section>
         <section><SectionTitle action={<Button size="sm" onClick={() => setF({ ...f, conditions: [...f.conditions, { field: 'summary', op: 'contains', value: '' }] })}>Add a filter</Button>}>Only if… (optional)</SectionTitle>
-          {!f.conditions.length && <p className="text-[12.5px] text-muted">Runs every time. Add a filter to narrow it down, e.g. “summary contains vendor”.</p>}
+          {!f.conditions.length && <p className="text-[12.5px] text-muted">Runs every time. Add a filter to narrow it down, e.g. “summary contains vendor”. A task's new status shows in its summary, e.g. “→ blocked”.</p>}
           {f.conditions.map((c: any, i: number) => (
-            <div key={i} className="mb-2 flex gap-2"><Input value={c.field} onChange={e => setCond(i, { field: e.target.value })} placeholder="field" />
+            <div key={i} className="mb-2 flex gap-2"><Select className="w-40" aria-label="Field" value={meta.data?.fields.includes(c.field) || String(c.field).startsWith('data.') ? c.field : ''} onChange={e => setCond(i, { field: e.target.value })}>
+                <option value="" disabled>field…</option>{meta.data?.fields.map((x: string) => <option key={x} value={x}>{x.replace('_', ' ')}</option>)}</Select>
               <Select className="w-36" value={c.op} onChange={e => setCond(i, { op: e.target.value })}>{meta.data?.ops.map((o: string) => <option key={o}>{o}</option>)}</Select>
               <Input value={c.value} onChange={e => setCond(i, { value: e.target.value })} placeholder="value" disabled={c.op === 'exists'} />
               <Button variant="ghost" aria-label="Remove condition" onClick={() => setF({ ...f, conditions: f.conditions.filter((_: any, j: number) => j !== i) })}><X className="size-4" /></Button></div>

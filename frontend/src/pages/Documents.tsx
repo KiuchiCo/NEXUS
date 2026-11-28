@@ -113,6 +113,8 @@ function DocumentDrawer({ id, projects, onClose }: { id: number; projects: any[]
   const refresh = () => { qc.invalidateQueries({ queryKey: ['document', id] }); qc.invalidateQueries({ queryKey: ['documents'] }) }
   const patch = useMutation({ mutationFn: (b: any) => api.patch(`/documents/${id}`, b), onSuccess: () => { refresh(); toast('Saved') }, onError: (e: Error) => toast(e.message, 'error') })
   const extract = useMutation({ mutationFn: () => api.post(`/documents/${id}/extract-memories`), onSuccess: r => { refresh(); qc.invalidateQueries({ queryKey: ['memories'] }); toast(r.memories.length ? `${r.memories.length} memories extracted and queued for review` : 'Nothing durable found to remember') }, onError: (e: Error) => toast(e.message, 'error') })
+  const tasks = useMutation({ mutationFn: () => api.post(`/documents/${id}/extract-tasks`),
+    onSuccess: (r: any[]) => toast(r.length ? `${r.length} task(s) suggested. Approve them under Tasks` : 'No action items found'), onError: (e: Error) => toast(e.message, 'error') })
   const summarize = useMutation({ mutationFn: () => api.post(`/documents/${id}/summarize`), onSuccess: () => { refresh(); toast('Summary ready') }, onError: (e: Error) => toast(e.message, 'error') })
   const del = useMutation({ mutationFn: () => api.del(`/documents/${id}`), onSuccess: () => { toast('Document deleted'); qc.invalidateQueries({ queryKey: ['documents'] }); onClose() } })
   const download = async () => {
@@ -137,7 +139,7 @@ function DocumentDrawer({ id, projects, onClose }: { id: number; projects: any[]
           <Toggle checked={d.allow_ai} onChange={v => patch.mutate({ allow_ai: v })} label="Allow external AI providers" hint="Required before a cloud model can summarise or read this document." />
           <Meta items={[['File', d.filename], ['Type', d.mime || '—'], ['Size', kb(d.size)], ['Source', d.source], ['Status', <StatusBadge status={d.status} />], ['Added', ago(d.created_at)]]} />
           <section>
-            <SectionTitle action={<span className="flex gap-2"><Button size="sm" loading={extract.isPending} disabled={!d.text} onClick={() => extract.mutate()}>Extract memories</Button><Button size="sm" icon={<Sparkles className="size-3.5" />} loading={summarize.isPending} disabled={!d.text} onClick={() => summarize.mutate()}>{d.summary ? 'Regenerate' : 'Summarise'}</Button></span>}>Summary</SectionTitle>
+            <SectionTitle action={<span className="flex gap-2"><Button size="sm" loading={tasks.isPending} disabled={!d.text} onClick={() => tasks.mutate()}>Extract tasks</Button><Button size="sm" loading={extract.isPending} disabled={!d.text} onClick={() => extract.mutate()}>Extract memories</Button><Button size="sm" icon={<Sparkles className="size-3.5" />} loading={summarize.isPending} disabled={!d.text} onClick={() => summarize.mutate()}>{d.summary ? 'Regenerate' : 'Summarise'}</Button></span>}>Summary</SectionTitle>
             {d.summary ? <div className="prose-nexus text-[13.5px]" dangerouslySetInnerHTML={{ __html: md(d.summary) }} /> : <p className="text-[13px] text-muted">No summary yet. Summaries use your default AI provider, and respect the privacy settings above.</p>}
           </section>
           <section>

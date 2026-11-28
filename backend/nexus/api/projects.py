@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from .. import events
 from ..db import get_db
 from ..models import Agent, Decision, Document, Memory, Project, Task
-from ..services import graph, records
+from ..services import graph, intelligence, records
 from .common import get_or_404, router, row
 
 r = router("projects", "projects")
@@ -55,8 +55,8 @@ def list_projects(status: str | None = None, db: Session = Depends(get_db)):
         q = q.where(Project.status == status)
     prog = progress(db)
     mem = dict(db.execute(select(Memory.project_id, func.count()).group_by(Memory.project_id)).all())
-    return [row(p, stats=prog.get(p.id, {"total": 0, "done": 0, "open": 0, "progress": 0}), memories=mem.get(p.id, 0))
-            for p in db.scalars(q)]
+    return [row(p, stats=prog.get(p.id, {"total": 0, "done": 0, "open": 0, "progress": 0}), memories=mem.get(p.id, 0),
+                health=intelligence.project_health(db, p)["status"]) for p in db.scalars(q)]
 
 
 @r.post("")
@@ -91,7 +91,7 @@ def detail(pid: int, db: Session = Depends(get_db)):
                       key=lambda x: x["at"], reverse=True)[:60]
     node = graph.node_for(db, "project", pid)
     nodes, edges = graph.neighborhood(db, [node.id], depth=1, limit=80) if node else ([], [])
-    return row(p, stats=progress(db).get(pid, {"total": 0, "done": 0, "open": 0, "progress": 0}),
+    return row(p, stats=progress(db).get(pid, {"total": 0, "done": 0, "open": 0, "progress": 0}), health=intelligence.project_health(db, p),
                tasks=[row(t) for t in tasks], decisions=[row(d) for d in decs],
                documents=[row(d, text=None) for d in docs], memories=[row(m) for m in mems],
                agents=[{"id": a.id, "name": a.name, "role": a.role} for a in agents], all_agents=len(agents) == len(all_agents), timeline=timeline, runs=runs, conversations=convs,

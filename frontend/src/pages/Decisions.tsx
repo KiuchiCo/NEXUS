@@ -1,16 +1,18 @@
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Gavel, Link2, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
+import { Gavel, Link2, Pencil, Plus, Search, Sparkles, Trash2, X } from 'lucide-react'
 import { api } from '../lib/api'
-import { date, hrefFor } from '../lib/format'
+import { date, hrefFor, md } from '../lib/format'
 import { Badge, Button, Card, Confirm, MoreOptions, Dialog, Drawer, EmptyState, ErrorState, Field, IconButton, Input, Loading, Meta, PageHeader,
   SectionTitle, Select, Textarea, useToast } from '../components/ui'
+
+const DSTATUS = [['proposed', 'Proposed (still open)'], ['active', 'Active'], ['superseded', 'Superseded'], ['reversed', 'Reversed']] as const
 
 export default function Decisions() {
   const [params, setParams] = useSearchParams()
   const [editing, setEditing] = useState<any | null>(null)
-  const [f, setF] = useState({ q: '', project_id: '' })
+  const [f, setF] = useState({ q: '', project_id: '', status: '' })
   useEffect(() => { if (params.get('new')) { setEditing({}); setParams({}, { replace: true }) } }, [params, setParams])
   const q = useQuery({ queryKey: ['decisions', f], queryFn: () => api.get('/decisions', f) })
   const projects = useQuery({ queryKey: ['projects'], queryFn: () => api.get('/projects') })
@@ -32,6 +34,7 @@ export default function Decisions() {
         <div className="relative min-w-60 flex-1"><Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" />
           <Input className="pl-9" placeholder="Filter decisions" value={f.q} onChange={e => setF({ ...f, q: e.target.value })} /></div>
         <Select className="w-48" value={f.project_id} onChange={e => setF({ ...f, project_id: e.target.value })} aria-label="Project"><option value="">All projects</option>{projects.data?.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select>
+        <Select className="w-40" value={f.status} onChange={e => setF({ ...f, status: e.target.value })} aria-label="Status"><option value="">Any status</option>{DSTATUS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select>
       </div>
       {q.isLoading ? <Loading /> : q.isError ? <ErrorState error={q.error} retry={() => q.refetch()} /> : !q.data.items.length ? (
         <EmptyState icon={<Gavel className="size-7" />} title="No decisions recorded" action={<Button variant="primary" onClick={() => setEditing({})}>Record a decision</Button>}>
@@ -50,6 +53,8 @@ export default function Decisions() {
                       <span className="block font-medium text-ink">{d.title}</span>
                       <span className="mt-0.5 line-clamp-2 block text-[13px] text-ink-2">{d.decision}</span>
                       <span className="mt-1.5 flex flex-wrap gap-1.5">{d.project_id && <Badge tone="violet">{pname(d.project_id) ?? 'project'}</Badge>}
+                        {d.status !== 'active' && <Badge tone={d.status === 'proposed' ? 'amber' : 'neutral'}>{d.status}</Badge>}
+                        {d.review_at && new Date(d.review_at) <= new Date() && d.status === 'active' && <Badge tone="amber">review due</Badge>}
                         {d.alternatives.length > 0 && <Badge>{d.alternatives.length} alternatives</Badge>}{d.source !== 'user' && <Badge tone="blue">{d.source}</Badge>}</span>
                     </span>
                   </button></li>
@@ -68,7 +73,8 @@ export default function Decisions() {
 function DecisionEditor({ decision, onClose }: { decision: any; onClose: () => void }) {
   const isNew = !decision.id
   const [f, setF] = useState<any>({ title: '', decision: '', context: '', rationale: '', alternatives: [], project_id: '', outcome: '', consequences: '', follow_up: '',
-    ...decision, decided_at: new Date(decision.decided_at ?? Date.now()).toLocaleDateString('en-CA') })
+    risks: '', status: 'active', note: '', ...decision, decided_at: new Date(decision.decided_at ?? Date.now()).toLocaleDateString('en-CA'),
+    review_at: decision.review_at ? new Date(decision.review_at).toLocaleDateString('en-CA') : '' })
   const [alt, setAlt] = useState('')
   const [more, setMore] = useState(!isNew)
   const projects = useQuery({ queryKey: ['projects'], queryFn: () => api.get('/projects') })
@@ -77,8 +83,9 @@ function DecisionEditor({ decision, onClose }: { decision: any; onClose: () => v
   const save = useMutation({
     mutationFn: () => {
       const body = { title: f.title, decision: f.decision, context: f.context, rationale: f.rationale, alternatives: f.alternatives, outcome: f.outcome, consequences: f.consequences,
-        follow_up: f.follow_up, project_id: f.project_id ? +f.project_id : null, decided_at: new Date(`${f.decided_at}T12:00:00`).toISOString() }
-      return isNew ? api.post('/decisions', body) : api.patch(`/decisions/${decision.id}`, body)
+        follow_up: f.follow_up, project_id: f.project_id ? +f.project_id : null, decided_at: new Date(`${f.decided_at}T12:00:00`).toISOString(),
+        risks: f.risks, status: f.status, review_at: f.review_at ? new Date(`${f.review_at}T09:00:00`).toISOString() : null }
+      return isNew ? api.post('/decisions', body) : api.patch(`/decisions/${decision.id}`, { ...body, note: f.note })
     },
     onSuccess: () => { toast(isNew ? 'Decision recorded' : 'Decision updated'); qc.invalidateQueries({ queryKey: ['decisions'] }); qc.invalidateQueries({ queryKey: ['decision'] }); onClose() },
     onError: (e: Error) => toast(e.message, 'error'),
@@ -93,9 +100,12 @@ function DecisionEditor({ decision, onClose }: { decision: any; onClose: () => v
         <Field label="Project"><Select value={f.project_id ?? ''} onChange={set('project_id')}><option value="">No project</option>{projects.data?.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select></Field>
         <Field label="What did you decide?" className="md:col-span-3"><Textarea rows={2} value={f.decision} onChange={set('decision')} /></Field>
         <Field label="Why?" hint="The reason is what stops you, and your agents, from re-arguing this later." className="md:col-span-3"><Textarea rows={3} value={f.rationale} onChange={set('rationale')} /></Field>
-        <MoreOptions open={more} onToggle={() => setMore(m => !m)} what="date, context, alternatives, outcome" className="md:col-span-3" />
+        <MoreOptions open={more} onToggle={() => setMore(m => !m)} what="status, review date, context, alternatives, risks, outcome" className="md:col-span-3" />
         {more && <>
+        <Field label="Status"><Select value={f.status} onChange={set('status')}>{DSTATUS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></Field>
         <Field label="Date"><Input type="date" value={f.decided_at} onChange={set('decided_at')} /></Field>
+        <Field label="Review on" hint="NEXUS reminds you to compare the outcome."><Input type="date" value={f.review_at} onChange={set('review_at')} /></Field>
+        <Field label="Risks" className="md:col-span-3"><Textarea rows={2} value={f.risks} onChange={set('risks')} /></Field>
         <Field label="Context" className="md:col-span-3"><Textarea rows={2} value={f.context} onChange={set('context')} /></Field>
         <Field label="Alternatives considered" className="md:col-span-3">
           <div className="mb-2 flex flex-wrap gap-1.5">{f.alternatives.map((a: string, i: number) => <span key={i} className="inline-flex items-center gap-1 rounded bg-sunken px-2 py-1 text-[12.5px]">{a}<button type="button" aria-label="Remove" onClick={() => setF({ ...f, alternatives: f.alternatives.filter((_: string, j: number) => j !== i) })}><X className="size-3" /></button></span>)}</div>
@@ -105,6 +115,7 @@ function DecisionEditor({ decision, onClose }: { decision: any; onClose: () => v
         <Field label="Consequences" className="md:col-span-3"><Textarea rows={2} value={f.consequences} onChange={set('consequences')} placeholder="Trade-offs accepted, what this rules out" /></Field>
         <Field label="Follow-up" className="md:col-span-3"><Input value={f.follow_up} onChange={set('follow_up')} /></Field>
         </>}
+        {!isNew && <Field label="Why is this changing?" hint="Optional. The previous version is kept in the history." className="md:col-span-3"><Input value={f.note} onChange={set('note')} /></Field>}
       </div>
     </Dialog>
   )
@@ -117,6 +128,11 @@ function DecisionDrawer({ id, pname, onClose, onEdit }: { id: number; pname: (id
   const [confirm, setConfirm] = useState(false)
   const [linking, setLinking] = useState(false)
   const del = useMutation({ mutationFn: () => api.del(`/decisions/${id}`), onSuccess: () => { toast('Decision deleted'); qc.invalidateQueries({ queryKey: ['decisions'] }); onClose() } })
+  const analyse = useMutation({ mutationFn: () => api.post(`/decisions/${id}/analyse`), onError: (e: Error) => toast(e.message, 'error') })
+  const [followTitle, setFollowTitle] = useState<string | null>(null)
+  const follow = useMutation({ mutationFn: () => api.post(`/decisions/${id}/follow-up`, { title: followTitle }),
+    onSuccess: () => { toast('Follow-up task created'); setFollowTitle(null); qc.invalidateQueries({ queryKey: ['decision', id] }); qc.invalidateQueries({ queryKey: ['tasks'] }) },
+    onError: (e: Error) => toast(e.message, 'error') })
   const d = q.data
   const Block = ({ label, text }: { label: string; text?: string }) => text ? <section><SectionTitle>{label}</SectionTitle><p className="whitespace-pre-wrap text-[14px] text-ink-2">{text}</p></section> : null
   return (
@@ -126,13 +142,28 @@ function DecisionDrawer({ id, pname, onClose, onEdit }: { id: number; pname: (id
       {q.isLoading ? <Loading /> : q.isError ? <ErrorState error={q.error} /> : (
         <div className="space-y-6">
           <blockquote className="border-l-2 border-accent pl-4 font-semibold text-[18px] leading-relaxed">{d.decision}</blockquote>
-          <Meta items={[['Decided', date(d.decided_at)], ['Project', d.project_id ? <Link className="text-accent hover:underline" to={`/projects/${d.project_id}`}>{pname(d.project_id) ?? `#${d.project_id}`}</Link> : '—'], ['Source', d.source]]} />
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" icon={<Sparkles className="size-3.5" />} loading={analyse.isPending} onClick={() => analyse.mutate()}>Analyse</Button>
+            <Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => setFollowTitle(d.follow_up || `Follow up: ${d.title}`)}>Follow-up task</Button>
+          </div>
+          {followTitle !== null && <div className="flex gap-2"><Input autoFocus value={followTitle} onChange={e => setFollowTitle(e.target.value)} aria-label="Follow-up task title" />
+            <Button variant="primary" disabled={!followTitle.trim()} loading={follow.isPending} onClick={() => follow.mutate()}>Create</Button></div>}
+          {analyse.data && <section className="rounded-lg border border-accent/25 bg-accent-soft/40 p-4"><div className="mb-2 flex items-center gap-2 text-[12px] text-muted">Analysis · {analyse.data.model}</div>
+            <div className="prose-nexus text-[13.5px]" dangerouslySetInnerHTML={{ __html: md(analyse.data.analysis) }} />
+            {analyse.data.related.length > 0 && <p className="mt-2 text-[12px] text-muted">Compared with: {analyse.data.related.map((r: any) => `${r.ref_type} “${r.title}”`).join(', ')}</p>}</section>}
+          <Meta items={[['Status', d.status], ['Review on', d.review_at ? date(d.review_at) : '—'], ['Decided', date(d.decided_at)], ['Project', d.project_id ? <Link className="text-accent hover:underline" to={`/projects/${d.project_id}`}>{pname(d.project_id) ?? `#${d.project_id}`}</Link> : '—'], ['Source', d.source]]} />
           <Block label="Context" text={d.context} />
           <Block label="Rationale" text={d.rationale} />
           {d.alternatives.length > 0 && <section><SectionTitle>Alternatives considered</SectionTitle><ul className="list-disc space-y-1 pl-5 text-[14px] text-ink-2">{d.alternatives.map((a: string, i: number) => <li key={i}>{a}</li>)}</ul></section>}
+          <Block label="Risks" text={d.risks} />
           <Block label="Consequences" text={d.consequences} />
           <Block label="Outcome" text={d.outcome} />
           <Block label="Follow-up" text={d.follow_up} />
+          {d.history.length > 0 && <section><SectionTitle>History</SectionTitle>
+            <ol className="space-y-2 border-l border-line pl-4 text-[12.5px]">{[...d.history].reverse().map((h: any, i: number) => (
+              <li key={i}><span className="text-muted">{date(h.at)}{h.note ? ` · ${h.note}` : ''}</span>
+                {Object.entries(h.previous).map(([k, v]) => <div key={k} className="text-ink-2"><span className="text-muted">{k} was:</span> {Array.isArray(v) ? v.join(', ') : String(v ?? '—')}</div>)}</li>))}</ol>
+          </section>}
           <section>
             <SectionTitle action={<button onClick={() => setLinking(true)} className="inline-flex items-center gap-1 text-[12.5px] text-accent-ink hover:underline"><Link2 className="size-3.5" />Link</button>}>Related</SectionTitle>
             {!d.related.length ? <p className="text-[13px] text-muted">No related records yet.</p> : <ul className="space-y-1.5 text-[13px]">{d.related.map((r: any) => (

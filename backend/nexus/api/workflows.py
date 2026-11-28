@@ -44,14 +44,34 @@ def _validate(body: WorkflowIn) -> None:
     for c in body.conditions:
         if c.get("op", "equals") not in svc.OPS or not c.get("field"):
             raise HTTPException(400, f"Conditions need a field and op in {svc.OPS}")
+        if str(c["field"]).split(".")[0] not in svc.PAYLOAD_FIELDS:
+            raise HTTPException(400, f"“{c['field']}” is not part of an event. Use one of: {', '.join(svc.PAYLOAD_FIELDS)} "
+                                     "(task status changes appear in summary, e.g. summary contains “→ blocked”).")
 
 
 @r.get("/meta")
 def meta():
-    return {"actions": svc.ACTION_TYPES, "ops": svc.OPS,
+    return {"actions": svc.ACTION_TYPES, "ops": svc.OPS, "fields": [f for f in svc.PAYLOAD_FIELDS if f != "data"],
             "events": ["memory.created", "memory.proposed", "memory.updated", "task.created", "task.updated", "task.proposed",
                        "decision.recorded", "document.uploaded", "project.created", "agent.run_completed",
                        "agent.run_failed", "integration.synced", "task.*", "memory.*"]}
+
+
+class DraftIn(BaseModel):
+    request: str = Field(min_length=5, max_length=2000)
+
+
+@r.post("/draft")
+def draft(body: DraftIn, db: Session = Depends(get_db)):
+    """Describe an automation in plain words; returns an unsaved, disabled draft for the builder to review."""
+    from ..services import intelligence, providers
+    m = meta()
+    try:
+        return intelligence.draft_workflow(db, body.request, actions_=m["actions"], ops=m["ops"], events_=m["events"])
+    except providers.ProviderError as e:
+        raise HTTPException(502, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 @r.get("")

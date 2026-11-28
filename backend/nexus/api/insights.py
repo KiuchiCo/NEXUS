@@ -1,4 +1,5 @@
 """Grounded insights: every item is computed from stored records and carries the refs it rests on."""
+import hashlib
 from datetime import datetime, timedelta, timezone
 
 from fastapi import Depends
@@ -6,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import Decision, Document, GraphEdge, GraphNode, Memory, Project, Task
+from ..models import ActionState, Decision, Document, GraphEdge, GraphNode, Memory, Project, Task
 from ..services import graph, memory
 from .common import router
 
@@ -81,4 +82,9 @@ def insights(db: Session = Depends(get_db)):
     if recent_dec:
         add("decision", "info", f"{len(recent_dec)} decision(s) in the last two weeks", "Recent direction agents will respect.", [_ref("decision", d) for d in recent_dec])
     order = {"high": 0, "medium": 1, "low": 2, "info": 3}
-    return sorted(out, key=lambda x: order[x["severity"]])
+    # A stable key per recommendation: dismissing or snoozing it hides it until its wording (its numbers) changes.
+    for x in out:
+        x["key"] = "insight:" + hashlib.sha1(f"{x['kind']}|{x['title']}".encode()).hexdigest()[:16]
+    hidden = {s.key for s in db.scalars(select(ActionState).where(ActionState.key.in_([x["key"] for x in out])))
+              if s.state in ("dismissed", "accepted") or (s.until and s.until > now)}
+    return sorted([x for x in out if x["key"] not in hidden], key=lambda x: order[x["severity"]])

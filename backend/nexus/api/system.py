@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 from fastapi import Depends, HTTPException
-from sqlalchemy import func, literal_column, select, text, update
+from sqlalchemy import and_, func, literal_column, or_, select, text, update
 from sqlalchemy.orm import Session
 
 from .. import events
@@ -20,8 +20,16 @@ system_r = router("system", "system")
 
 @activity_r.get("")
 def activity(type: str | None = None, level: str | None = None, actor: str | None = None, entity_type: str | None = None,
-             q: str | None = None, limit: int = 50, offset: int = 0, db: Session = Depends(get_db)):
+             q: str | None = None, since: datetime | None = None, project_id: int | None = None,
+             limit: int = 50, offset: int = 0, db: Session = Depends(get_db)):
     s = select(ActivityEvent).order_by(ActivityEvent.created_at.desc())
+    if since:
+        s = s.where(ActivityEvent.created_at >= since)
+    if project_id:  # events about the project itself or about records that belong to it
+        owned = [(t, select(m.id).where(m.project_id == project_id)) for t, m in
+                 (("task", Task), ("memory", Memory), ("decision", Decision), ("document", Document), ("agent_run", AgentRun))]
+        s = s.where(or_(and_(ActivityEvent.entity_type == "project", ActivityEvent.entity_id == project_id),
+                        *(and_(ActivityEvent.entity_type == t, ActivityEvent.entity_id.in_(ids)) for t, ids in owned)))
     if type:
         s = s.where(ActivityEvent.type.like(f"{type}%"))
     if level:
@@ -199,3 +207,73 @@ def _agent_activity(db: Session, now: datetime) -> list[dict]:
                     "state": "running" if r else ("paused" if a.status != "active" else "idle"),
                     "current": r.input[:140] if r else None, "spark": [per_day.get(a.id, {}).get(d, 0) for d in days]})
     return out
+
+
+@system_r.get("/diagnostics")
+def diagnostics(db: Session = Depends(get_db)):
+    """Live checks across NEXUS. Each says what was checked, what it found, and what to do about it."""
+    import time
+    from ..models import SearchIndex, WorkflowRun
+    from ..services import workflows as wf_svc
+    now = datetime.now(timezone.utc)
+    out: list[dict] = []
+
+    def add(key, label, status, detail, action=None, href=None):
+        out.append({"key": key, "label": label, "status": status, "detail": detail, "action": action, "href": href,
+                    "checked_at": datetime.now(timezone.utc).isoformat()})
+
+    t0 = time.perf_counter()
+    try:
+        db.execute(text("SELECT 1"))
+        add("database", "Database", "ok", f"Answered in {round((time.perf_counter() - t0) * 1000)} ms")
+    except Exception as e:  # noqa: BLE001
+        add("database", "Database", "error", str(e)[:200], "Check that the database container is running (docker compose up -d db).")
+    t0 = time.perf_counter()
+    vec = embeddings.embed(["NEXUS health check"])[0]
+    st = embeddings.status()
+    add("embeddings", "Embeddings", "ok" if vec else "error",
+        f"{st['backend']} · {st['model']} · {round((time.perf_counter() - t0) * 1000)} ms" if vec else (st.get("error") or "No vector returned"),
+        None if vec else "Start Ollama and pull the embedding model (ollama pull nomic-embed-text).")
+    provs = list(db.scalars(select(Provider).where(Provider.enabled)))
+    if not provs:
+        add("providers", "AI providers", "error", "No AI provider is configured.", "Add one", "/settings?tab=providers")
+    for p in provs:
+        checked = f"last checked {p.last_checked_at:%d %b %H:%M}" if p.last_checked_at else "found at start-up, not tested since"
+        add(f"provider:{p.id}", f"AI · {p.name}" + (" (local)" if p.is_local else ""),
+            {"connected": "ok", "error": "error"}.get(p.status, "warn"), (p.last_error or p.status) + f" · {checked}",
+            "Test the connection", "/settings?tab=providers")
+    for i in db.scalars(select(Integration).where(Integration.status == "error")):
+        add(f"integration:{i.id}", f"Integration · {i.name}", "error", (i.last_error or "")[:200], "Reconnect", "/connections")
+    stuck = db.scalar(select(func.count(AgentRun.id)).where(AgentRun.status == "running", AgentRun.started_at < now - timedelta(minutes=15)))
+    failed = db.scalar(select(func.count(AgentRun.id)).where(AgentRun.status == "failed", AgentRun.created_at >= now - timedelta(days=1)))
+    total = db.scalar(select(func.count(AgentRun.id)).where(AgentRun.created_at >= now - timedelta(days=1)))
+    add("agents", "Agent execution", "error" if stuck else "warn" if failed else "ok",
+        f"{total} run(s) in 24h, {failed} failed" + (f", {stuck} running for over 15 minutes" if stuck else ""),
+        "Open failed runs" if failed or stuck else None, "/agents" if failed or stuck else None)
+    wf_failed = db.scalar(select(func.count(WorkflowRun.id)).where(WorkflowRun.status == "failed", WorkflowRun.started_at >= now - timedelta(days=1)))
+    hb = wf_svc.HEARTBEAT
+    age = (now - datetime.fromisoformat(hb["at"])).total_seconds() if hb["at"] else None
+    add("scheduler", "Background jobs", "error" if hb["error"] else "ok" if age is not None and age < 120 else "warn",
+        hb["error"] or (f"Last tick {int(age)} s ago" if age is not None else "No tick yet (runs every 30 s after start-up)"))
+    add("workflows", "Automations", "warn" if wf_failed else "ok", f"{wf_failed} failed run(s) in 24h" if wf_failed else "No failures in 24h",
+        "Open Automations" if wf_failed else None, "/workflows" if wf_failed else None)
+    backlog = db.scalar(select(func.count(Memory.id)).where(Memory.status == "proposed"))
+    add("memory", "Memory processing", "warn" if backlog > 25 else "ok", f"{backlog} memories waiting for review",
+        "Review" if backlog else None, "/memory?status=proposed" if backlog else None)
+    unembedded = db.scalar(select(func.count(SearchIndex.id)).where(SearchIndex.embedding.is_(None)))
+    add("search", "Search index", "warn" if unembedded else "ok",
+        f"{unembedded} indexed item(s) have no embedding and are found by keywords only" if unembedded else "All indexed items are searchable by meaning",
+        "Rebuild the index" if unembedded else None, "/settings?tab=memory" if unembedded else None)
+    docs_failed = db.scalar(select(func.count(Document.id)).where(Document.status == "failed"))
+    docs_stuck = db.scalar(select(func.count(Document.id)).where(Document.status == "processing", Document.created_at < now - timedelta(minutes=10)))
+    add("files", "File processing", "warn" if docs_failed or docs_stuck else "ok",
+        f"{docs_failed} failed, {docs_stuck} stuck in processing" if docs_failed or docs_stuck else "All documents processed",
+        "Open Documents" if docs_failed or docs_stuck else None, "/documents" if docs_failed or docs_stuck else None)
+    g = graphify.status()
+    add("graphify", "Graphify (codebase map)", "ok" if g["graph_exists"] and not g["stale"] else "warn" if g["graph_exists"] else "error",
+        f"{g['nodes']} nodes · " + (f"{g['changed_count']} file(s) changed since the last update" if g["stale"] else "up to date")
+        if g["graph_exists"] else "No graph yet", "Update it" if g["stale"] or not g["graph_exists"] else None,
+        "/settings?tab=graphify" if g["stale"] or not g["graph_exists"] else None)
+    order = {"error": 0, "warn": 1, "ok": 2}
+    return {"checks": sorted(out, key=lambda c: order[c["status"]]),
+            "summary": {s: sum(1 for c in out if c["status"] == s) for s in ("ok", "warn", "error")}}

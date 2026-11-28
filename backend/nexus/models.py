@@ -132,6 +132,7 @@ class Task(Base):
     progress: Mapped[int] = mapped_column(Integer, default=0)
     notes: Mapped[str] = mapped_column(Text, default="")
     context: Mapped[str] = mapped_column(Text, default="")
+    criteria: Mapped[str] = mapped_column(Text, default="", server_default="")  # what "done" means
     created_by: Mapped[str] = mapped_column(String(100), default="user")
     history: Mapped[list] = mapped_column(J, default=list)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -154,6 +155,10 @@ class Decision(Base):
     outcome: Mapped[str] = mapped_column(Text, default="")
     consequences: Mapped[str] = mapped_column(Text, default="")
     follow_up: Mapped[str] = mapped_column(Text, default="")
+    risks: Mapped[str] = mapped_column(Text, default="", server_default="")
+    status: Mapped[str] = mapped_column(String(20), default="active", server_default="active")  # proposed|active|superseded|reversed
+    review_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    history: Mapped[list] = mapped_column(J, default=list, server_default="[]")  # earlier versions, never overwritten silently
     created_at: Mapped[datetime] = created()
     updated_at: Mapped[datetime] = updated()
 
@@ -174,6 +179,7 @@ class Memory(Base):
     importance: Mapped[int] = mapped_column(Integer, default=3)  # 1..5
     status: Mapped[str] = mapped_column(String(20), default="active", index=True)  # active|proposed|needs_review|archived
     pinned: Mapped[bool] = mapped_column(Boolean, default=False)
+    verified: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")  # owner confirmed it is true
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_by: Mapped[str] = mapped_column(String(100), default="user")
     created_at: Mapped[datetime] = created()
@@ -426,3 +432,12 @@ class ApiToken(Base):
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = created()
+
+
+class ActionState(Base):
+    """Dismissed or snoozed Action Centre items and recommendations, keyed by a stable item key."""
+    __tablename__ = "action_states"
+    key: Mapped[str] = mapped_column(String(200), primary_key=True)
+    state: Mapped[str] = mapped_column(String(20))  # dismissed|snoozed|accepted
+    until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = updated()

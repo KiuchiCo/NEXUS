@@ -35,13 +35,17 @@ def remove_client(q: asyncio.Queue) -> None:
 
 def broadcast(payload: dict) -> None:
     """Thread-safe push to every connected WebSocket."""
-    if not _loop:
+    if not _loop or _loop.is_closed():  # shutting down: live updates are best-effort, the work itself must not fail
         return
+
     def push():
         for q in list(_clients):
             if not q.full():
                 q.put_nowait(payload)
-    _loop.call_soon_threadsafe(push)
+    try:
+        _loop.call_soon_threadsafe(push)
+    except RuntimeError:  # the loop closed between the check and the call
+        pass
 
 
 def _pending(db: Session) -> list:

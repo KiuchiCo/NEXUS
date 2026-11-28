@@ -1,6 +1,6 @@
 """Context assembly: decide what an agent sees before it runs. Relevance-ranked, permission-
 filtered, privacy-filtered for external providers, and capped to a character budget."""
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ..models import Agent, Decision, Document, Memory, Project, Task
@@ -33,7 +33,9 @@ def assemble(db: Session, request: str, *, agent: Agent | None = None, project_i
                  "preferences": [], "hits": [], "project": None, "graph": [], "withheld": 0}
 
     if "memory.read" in perms:
-        q = select(Memory).where(Memory.status == "active", Memory.type.in_(["preference", "instruction"]))
+        q = select(Memory).where(Memory.status == "active", or_(Memory.type.in_(["preference", "instruction"]), Memory.category == "preferences"),
+                                 or_(Memory.expires_at.is_(None), Memory.expires_at > func.now()),
+                                 or_(Memory.project_id.is_(None), Memory.project_id == project_id))
         if exclude:
             q = q.where(Memory.privacy.not_in(exclude))
         prefs = db.scalars(q.order_by(Memory.pinned.desc(), Memory.importance.desc()).limit(6))
@@ -65,10 +67,14 @@ def assemble(db: Session, request: str, *, agent: Agent | None = None, project_i
         if p:
             tasks = db.scalars(select(Task).where(Task.project_id == p.id, Task.status.in_(["todo", "in_progress", "blocked"]))
                                .order_by(Task.priority.desc()).limit(8))
-            decs = db.scalars(select(Decision).where(Decision.project_id == p.id).order_by(Decision.decided_at.desc()).limit(5))
+            decs = db.scalars(select(Decision).where(Decision.project_id == p.id, Decision.status.in_(["active", "proposed"]))
+                              .order_by(Decision.decided_at.desc()).limit(5))
+            cont = db.scalar(select(Document).where(Document.project_id == p.id, Document.category == "continuation")
+                             .order_by(Document.created_at.desc()))
             pkg["project"] = {"id": p.id, "name": p.name, "status": p.status, "description": p.description,
                               "objectives": p.objectives, "open_tasks": [f"#{t.id} [{t.status}/{t.priority}] {t.title}" for t in tasks],
-                              "recent_decisions": [f"{d.title}: {d.decision}" for d in decs]}
+                              "recent_decisions": [f"{d.title}: {d.decision}" + (" (proposed, not final)" if d.status == "proposed" else "") for d in decs],
+                              "last_session": {"document_id": cont.id, "text": cont.text[:1500]} if cont else None}
 
     # One hop of graph context around the top hits: what each is connected to.
     starts = [n.id for h in pkg["hits"][:4] if (n := graph.node_for(db, h["ref_type"], h["ref_id"]))]
@@ -88,7 +94,8 @@ def render(pkg: dict, budget: int) -> str:
         parts.append(f"## Active project: {p['name']} ({p['status']})\n{p['description']}\n"
                      + "".join(f"- Objective: {o}\n" for o in p["objectives"])
                      + "Open tasks:\n" + "\n".join(f"- {t}" for t in p["open_tasks"])
-                     + "\nRecent decisions:\n" + "\n".join(f"- {d}" for d in p["recent_decisions"]))
+                     + "\nRecent decisions:\n" + "\n".join(f"- {d}" for d in p["recent_decisions"])
+                     + (f"\nLast continuation record [document#{p['last_session']['document_id']}]:\n{p['last_session']['text']}" if p.get("last_session") else ""))
     if pkg["hits"]:
         parts.append("## Relevant knowledge (cite as [type#id])\n" + "\n".join(
             f"[{h['ref_type']}#{h['ref_id']}] {h['title']}: {h['snippet']}" for h in pkg["hits"]))

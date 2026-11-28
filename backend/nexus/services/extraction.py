@@ -83,4 +83,7 @@ def after_run(run_id: int) -> None:
             except Exception as e:  # extraction is best-effort; never affects the run
                 db.rollback()
                 log.warning("extraction for run %s failed: %s", run_id, e)
-    _pool.submit(work)
+    try:
+        _pool.submit(work)
+    except RuntimeError:  # interpreter shutting down; extraction is best-effort
+        log.info("skipped extraction for run %s: shutting down", run_id)

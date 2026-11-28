@@ -1,14 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import cytoscape, { type Core } from 'cytoscape'
 import { Activity as ActivityIcon, ArrowRight, ArrowUpRight, Bot, Brain, Check, CheckCircle2, Code2, Crosshair, Database, FolderKanban,
   Infinity as InfinityIcon, Layers, Loader2, Maximize, Minus, MoreHorizontal, Network, Plus, Search, Shield, Sparkles, Workflow, X } from 'lucide-react'
 import { api } from '../lib/api'
 import { ago, hrefFor, md } from '../lib/format'
 import { Badge, Button, cx, ErrorState, Skeleton, useToast } from '../components/ui'
-import { Logo, NewMenu } from '../components/Shell'
-import { KIND_COLOR } from './Graph'
+import { NewMenu } from '../components/Shell'
+import { ActionCentre } from '../components/Intel'
 
 export default function Home() {
   const q = useQuery({ queryKey: ['dashboard'], queryFn: () => api.get('/system/dashboard'), refetchInterval: 20000 })
@@ -44,6 +43,7 @@ export default function Home() {
         </section>
 
         <ReviewQueue review={d?.review} />
+        <ActionCentre title="Needs attention" limit={5} empty={false} exclude={['approval', 'memories:', 'tasks:proposed']} />
 
         <section className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_460px]">
           {c && !c.memories && !c.projects && !c.documents && !c.decisions ? <StartHere /> : <GraphPreview />}
@@ -156,101 +156,169 @@ function InlineAnswer({ id, onClose }: { id: number; onClose: () => void }) {
   )
 }
 
-/* ---------------- Knowledge graph preview ---------------- */
-const CATEGORY: Record<string, { label: string; icon: typeof Bot; color: string }> = {
-  agent: { label: 'Agents', icon: Bot, color: '#a78bfa' }, project: { label: 'Projects', icon: FolderKanban, color: '#f5a524' },
-  memory: { label: 'Memory', icon: Layers, color: '#22d3ee' }, task: { label: 'Tasks', icon: CheckCircle2, color: '#3b82f6' },
-  decision: { label: 'Decisions', icon: Shield, color: '#ec4899' }, document: { label: 'Documents', icon: Database, color: '#34d399' },
+/* ---------------- Knowledge graph preview (3D) ---------------- */
+// Projects are cyan cores; their items form violet-to-pink clouds around them.
+const CATEGORY: Record<string, { label: string; color: string }> = {
+  project: { label: 'Projects', color: '#22d3ee' }, memory: { label: 'Memory', color: '#a855f7' }, task: { label: 'Tasks', color: '#818cf8' },
+  decision: { label: 'Decisions', color: '#f472b6' }, document: { label: 'Documents', color: '#e879f9' },
+}
+type Pt = { x: number; y: number; z: number; color: string; a: number; node?: any; core?: boolean }
+
+// Seeded random numbers, so every load draws the same clouds.
+function seeded(seed: number) {
+  return () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
+}
+
+export function buildScene(nodes: any[], edges: any[]) {
+  const nb = new Map<number, number[]>()
+  edges.forEach(e => { nb.set(e.source, [...(nb.get(e.source) ?? []), e.target]); nb.set(e.target, [...(nb.get(e.target) ?? []), e.source]) })
+  const projects = nodes.filter(n => n.kind === 'project')
+  const centre = new Map<number, number[]>()
+  projects.forEach((p, i) => {  // Fibonacci sphere: cores spread evenly in 3D
+    const y = projects.length === 1 ? 0 : 1 - (2 * (i + 0.5)) / projects.length, r = Math.sqrt(1 - y * y), t = i * 2.39996
+    centre.set(p.id, projects.length === 1 ? [0, 0, 0] : [Math.cos(t) * r, y * 0.75, Math.sin(t) * r])
+  })
+  const owners = (id: number) => {
+    const direct = (nb.get(id) ?? []).filter(x => centre.has(x))
+    return direct.length ? direct : [...new Set((nb.get(id) ?? []).flatMap(x => (nb.get(x) ?? []).filter(y => centre.has(y))))]
+  }
+  const pts: Pt[] = [], at = new Map<number, Pt>()
+  projects.forEach(p => { const [x, y, z] = centre.get(p.id)!; const q = { x, y, z, color: CATEGORY.project.color, a: 1, node: p, core: true }; pts.push(q); at.set(p.id, q) })
+  nodes.forEach(n => {
+    if (n.kind === 'project') return
+    const r = seeded(n.id), g = () => Math.sqrt(-2 * Math.log(r() + 1e-9)) * Math.cos(2 * Math.PI * r())
+    const cs = owners(n.id).map(o => centre.get(o)!)
+    const base = cs.length ? [0, 1, 2].map(i => cs.reduce((s, c) => s + c[i], 0) / cs.length) : [0, 0, 0]
+    const spread = cs.length === 1 ? 0.17 : cs.length ? 0.07 : 0.3  // shared items sit between their projects
+    const q: Pt = { x: base[0] + g() * spread, y: base[1] + g() * spread, z: base[2] + g() * spread, color: CATEGORY[n.kind]?.color ?? '#c084fc', a: 1, node: n }
+    pts.push(q); at.set(n.id, q)
+    for (let k = 0; k < 18; k++) pts.push({ x: q.x + g() * 0.055, y: q.y + g() * 0.055, z: q.z + g() * 0.055, color: q.color, a: 0.4 })  // dust that makes the cloud
+  })
+  const links = edges.map(e => [at.get(e.source), at.get(e.target)]).filter((l): l is [Pt, Pt] => !!l[0] && !!l[1])
+  return { pts, links }
 }
 
 function GraphPreview() {
   const g = useQuery({ queryKey: ['graph', 'overview', 'home'], queryFn: () => api.get('/graph', { limit: 260 }) })
-  const ref = useRef<HTMLDivElement>(null)
-  const cy = useRef<Core | null>(null)
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const view = useRef({ yaw: 0.6, pitch: 0.35, zoom: 1, drag: null as null | { x: number; y: number; moved: number } })
+  const hits = useRef<{ x: number; y: number; node: any }[]>([])
   const nav = useNavigate()
   const [menu, setMenu] = useState(false)
-  const [labels, setLabels] = useState<{ kind: string; x: number; y: number; n: number }[]>([])
-  const [hub, setHub] = useState<{ x: number; y: number; z: number } | null>(null)
   const [hover, setHover] = useState<{ label: string; kind: string; x: number; y: number } | null>(null)
 
   const data = useMemo(() => {
     if (!g.data) return null
-    const nodes = g.data.nodes.filter((n: any) => n.kind !== 'conversation' && n.kind !== 'agent')  // your knowledge only
-    const ids = new Set(nodes.map((n: any) => n.id))
-    const kinds = [...new Set(nodes.map((n: any) => n.kind))] as string[]
-    return { nodes, kinds, edges: g.data.edges.filter((e: any) => ids.has(e.source) && ids.has(e.target)) }
+    // Your knowledge only; topics are left to the full graph, where they can be filtered.
+    const all = g.data.nodes.filter((n: any) => CATEGORY[n.kind])
+    const ids = new Set(all.map((n: any) => n.id))
+    const edges = g.data.edges.filter((e: any) => ids.has(e.source) && ids.has(e.target))
+    const linked = new Set(edges.flatMap((e: any) => [e.source, e.target]))
+    const nodes = all.filter((n: any) => linked.has(n.id))  // unconnected dots add nothing here
+    const kinds = Object.keys(CATEGORY).filter(k => nodes.some((n: any) => n.kind === k))
+    return { nodes, kinds, edges, scene: buildScene(nodes, edges) }
   }, [g.data])
 
   useEffect(() => {
-    if (!data?.nodes.length || !ref.current) return
-    // Radial layout: category clusters evenly around the hub, members in a golden-angle spiral.
-    const pos = new Map<string, { x: number; y: number }>([['hub', { x: 0, y: 0 }]])
-    const kinds = data.kinds.filter(k => CATEGORY[k]).concat(data.kinds.filter(k => !CATEGORY[k]))
-    kinds.forEach((k, i) => {
-      const a = -Math.PI / 2 + (i * 2 * Math.PI) / kinds.length
-      const members = data.nodes.filter((n: any) => n.kind === k)
-      const R = 230 + (CATEGORY[k] ? 0 : 90)
-      const cx = Math.cos(a) * R * 1.45, cy = Math.sin(a) * R
-      pos.set(`cat-${k}`, { x: cx, y: cy })
-      members.forEach((n: any, j: number) => {
-        const t = j * 2.39996, rr = 10 + 15 * Math.sqrt(j)
-        pos.set(String(n.id), { x: cx + Math.cos(t) * rr, y: cy + Math.sin(t) * rr })
-      })
-    })
-    const c = cytoscape({
-      container: ref.current, minZoom: 0.3, maxZoom: 2.5, userZoomingEnabled: false, // page scroll wins; zoom via buttons
-      style: [
-        { selector: 'node', style: { width: 'data(size)', height: 'data(size)', 'background-color': 'data(color)', 'border-width': 0,
-          'underlay-color': 'data(color)', 'underlay-opacity': 0.22, 'underlay-padding': 'data(glow)', 'underlay-shape': 'ellipse' } as any },
-        { selector: 'node[?hub]', style: { 'background-fill': 'radial-gradient', 'background-gradient-stop-colors': '#c4b5fd #7c3aed #1e1b4b',
-          'background-gradient-stop-positions': '0 45 100', 'underlay-color': '#8b5cf6', 'underlay-opacity': 0.25, 'underlay-padding': 26 } as any },
-        { selector: 'node[?cat]', style: { opacity: 0 } },
-        { selector: 'edge', style: { width: 'data(w)', 'line-color': 'data(color)', opacity: 0.38, 'curve-style': 'haystack' } },
-        { selector: 'node.hover', style: { 'underlay-opacity': 0.5 } as any },
-      ],
-      elements: [
-        { data: { id: 'hub', hub: true, size: 110, color: '#8b5cf6', glow: 26 } },
-        ...data.kinds.map(k => ({ data: { id: `cat-${k}`, cat: true, size: 4, color: '#000', glow: 0 } })),
-        ...data.nodes.map((n: any) => ({ data: { id: String(n.id), label: n.label, kind: n.kind, ref_type: n.ref_type, ref_id: n.ref_id,
-          color: CATEGORY[n.kind]?.color ?? KIND_COLOR[n.kind] ?? '#64748b', size: n.ref_type ? 13 + Math.min(16, (n.degree ?? 0) * 1.6) : 8, glow: n.ref_type ? 7 : 3 } })),
-        ...data.kinds.map(k => ({ data: { id: `hc-${k}`, source: 'hub', target: `cat-${k}`, color: '#8b5cf6', w: 0 } })),
-        ...data.nodes.filter((n: any) => CATEGORY[n.kind]).map((n: any) => ({ data: { id: `ck-${n.id}`, source: `cat-${n.kind}`, target: String(n.id), color: CATEGORY[n.kind].color, w: 0.8 } })),
-        ...data.edges.map((e: any) => ({ data: { id: `e${e.id}`, source: String(e.source), target: String(e.target), color: '#a78bfa', w: 0.9 } })),
-      ],
-      layout: { name: 'preset', positions: (n: any) => pos.get(n.id()) ?? { x: 0, y: 0 }, fit: true, padding: 40 } as any,
-    })
-    cy.current = c
-    const sync = () => {
-      const groups = new Map<string, { x: number; y: number; n: number }>()
-      c.nodes().forEach(n => {
-        const k = n.data('kind')
-        if (!k || !CATEGORY[k]) return
-        const p = n.renderedPosition(), cur = groups.get(k) ?? { x: 0, y: Infinity, n: 0 }
-        groups.set(k, { x: cur.x + p.x, y: Math.min(cur.y, p.y), n: cur.n + 1 })
-      })
-      setLabels([...groups.entries()].map(([kind, v]) => ({ kind, x: v.x / v.n, y: v.y - 18, n: v.n })))
-      const h = c.getElementById('hub').renderedPosition()
-      setHub({ x: h.x, y: h.y, z: c.zoom() })
+    const cv = canvas.current
+    if (!data?.nodes.length || !cv) return
+    const ctx = cv.getContext('2d')!
+    let w = 0, h = 0, raf = 0
+    const resize = () => {
+      const r = cv.getBoundingClientRect(); w = r.width; h = r.height
+      cv.width = w * devicePixelRatio; cv.height = h * devicePixelRatio; ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0)
     }
-    c.on('render viewport', sync)
-    c.on('mouseover', 'node', e => { const n = e.target; if (!n.data('ref_type')) return; n.addClass('hover'); const p = n.renderedPosition(); setHover({ label: n.data('label'), kind: n.data('kind'), x: p.x, y: p.y }) })
-    c.on('mouseout', 'node', e => { e.target.removeClass('hover'); setHover(null) })
-    c.on('tap', 'node', e => { const n = e.target; const h = hrefFor(n.data('ref_type'), n.data('ref_id')); if (h) nav(h); else if (n.id() === 'hub') nav('/graph') })
-    c.fit(undefined, 40)
-    sync()
-    // The container gets its final size after layout; keep the canvas in step with it.
-    const ro = new ResizeObserver(() => { c.resize(); c.fit(undefined, 40); sync() })
-    ro.observe(ref.current)
-    return () => { ro.disconnect(); c.destroy(); cy.current = null }
-  }, [data, nav])
+    const ro = new ResizeObserver(resize); ro.observe(cv); resize()
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+    const project = (p: { x: number; y: number; z: number }) => {
+      const v = view.current, cy = Math.cos(v.yaw), sy = Math.sin(v.yaw), cp = Math.cos(v.pitch), sp = Math.sin(v.pitch)
+      const x1 = p.x * cy - p.z * sy, z1 = p.x * sy + p.z * cy, y1 = p.y * cp - z1 * sp, z2 = p.y * sp + z1 * cp
+      const k = 3.2 / (3.2 + z2), s = Math.min(w * 0.42, h * 0.5) * v.zoom
+      return { x: w / 2 + x1 * k * s, y: h / 2 - y1 * k * s, k, z: z2 }
+    }
+    const line = (a: { x: number; y: number }, b: { x: number; y: number }) => { ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke() }
+    const frame = () => {
+      const v = view.current
+      if (!still && !v.drag) v.yaw += 0.0018
+      ctx.clearRect(0, 0, w, h)
+      // Floor axes give the scene its depth cue.
+      ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; ctx.strokeStyle = 'rgba(148,163,184,0.16)'; ctx.lineWidth = 1
+      const o = { x: -1.25, y: -1.05, z: -1.25 }, O = project(o)
+      line(O, project({ ...o, x: 1.25 })); line(O, project({ ...o, z: 1.25 })); line(O, project({ ...o, y: 1.05 }))
+      ctx.globalCompositeOperation = 'lighter'
+      for (const [a, b] of data.scene.links) {
+        const A = project(a), B = project(b)
+        ctx.globalAlpha = 0.07 + 0.06 * Math.min(A.k, B.k); ctx.strokeStyle = '#c4b5fd'; line(A, B)
+      }
+      const drawn = data.scene.pts.map(p => ({ p, ...project(p) })).sort((a, b) => b.z - a.z)
+      const hit: typeof hits.current = []
+      for (const q of drawn) {
+        const depth = Math.max(0.3, Math.min(1, 1.05 - q.z * 0.4))
+        ctx.fillStyle = q.p.color
+        if (q.p.core) {
+          const r = 30 * q.k, grad = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, r)
+          grad.addColorStop(0, 'rgba(34,211,238,0.55)'); grad.addColorStop(1, 'rgba(34,211,238,0)')
+          ctx.globalAlpha = depth; ctx.fillStyle = grad; ctx.beginPath(); ctx.arc(q.x, q.y, r, 0, 7); ctx.fill()
+          ctx.fillStyle = '#a5f3fc'; ctx.beginPath(); ctx.arc(q.x, q.y, 6 * q.k, 0, 7); ctx.fill()
+          hit.push({ x: q.x, y: q.y, node: q.p.node })
+        } else if (q.p.node) {
+          ctx.globalAlpha = 0.12 * depth; ctx.beginPath(); ctx.arc(q.x, q.y, 6 * q.k, 0, 7); ctx.fill()
+          ctx.globalAlpha = depth; ctx.beginPath(); ctx.arc(q.x, q.y, 2.1 * q.k, 0, 7); ctx.fill()
+          hit.push({ x: q.x, y: q.y, node: q.p.node })
+        } else {
+          ctx.globalAlpha = q.p.a * depth; ctx.fillRect(q.x, q.y, 1.4 * q.k, 1.4 * q.k)
+        }
+      }
+      ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 0.9; ctx.fillStyle = '#ecfeff'; ctx.textAlign = 'center'
+      ctx.font = '600 12px Inter, system-ui, sans-serif'; ctx.shadowColor = '#06060b'; ctx.shadowBlur = 6
+      for (const q of drawn) if (q.p.core) ctx.fillText(q.p.node.label.length > 24 ? q.p.node.label.slice(0, 23) + '…' : q.p.node.label, q.x, q.y + 34 * q.k + 4)
+      ctx.shadowBlur = 0
+      hits.current = hit
+      raf = requestAnimationFrame(frame)
+    }
+    frame()
+    return () => { cancelAnimationFrame(raf); ro.disconnect() }
+  }, [data])
 
-  const zoom = (f: number) => { const c = cy.current; if (c) c.zoom({ level: c.zoom() * f, renderedPosition: { x: c.width() / 2, y: c.height() / 2 } }) }
+  const nearest = (e: React.PointerEvent) => {
+    const r = canvas.current!.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top
+    let best: { x: number; y: number; node: any } | null = null, d = 12
+    for (const h of hits.current) { const dd = Math.hypot(h.x - x, h.y - y); if (dd < d) { d = dd; best = h } }
+    return best
+  }
+  const pointer = {
+    onPointerDown: (e: React.PointerEvent) => { view.current.drag = { x: e.clientX, y: e.clientY, moved: 0 }; e.currentTarget.setPointerCapture(e.pointerId) },
+    onPointerMove: (e: React.PointerEvent) => {
+      const v = view.current
+      if (v.drag) {
+        const dx = e.clientX - v.drag.x, dy = e.clientY - v.drag.y
+        v.yaw += dx * 0.008; v.pitch = Math.max(-1.2, Math.min(1.2, v.pitch + dy * 0.006))
+        v.drag = { x: e.clientX, y: e.clientY, moved: v.drag.moved + Math.abs(dx) + Math.abs(dy) }; setHover(null); return
+      }
+      const h = nearest(e)
+      ;(e.currentTarget as HTMLElement).style.cursor = h ? 'pointer' : 'grab'
+      setHover(h ? { label: h.node.label, kind: h.node.kind, x: h.x, y: h.y } : null)
+    },
+    onPointerUp: (e: React.PointerEvent) => {
+      const moved = view.current.drag?.moved ?? 0
+      view.current.drag = null
+      const h = moved < 5 && nearest(e), href = h && hrefFor(h.node.ref_type, h.node.ref_id)
+      if (href) nav(href)
+    },
+    onPointerLeave: () => setHover(null),
+  }
+  const zoom = (f: number) => { view.current.zoom = Math.max(0.5, Math.min(3, view.current.zoom * f)) }
   return (
     <div className="panel relative flex min-h-[520px] flex-col overflow-hidden">
       <div className="relative z-20 flex items-start justify-between gap-3 px-6 pt-5">
         <div className="flex items-start gap-3">
           <Network className="mt-0.5 size-6 text-ink-2" strokeWidth={1.6} />
-          <div><h2 className="text-[17px] font-semibold">Knowledge Graph</h2><p className="text-[13px] text-muted">How your projects, notes, tasks and decisions connect. Click a dot to open it.</p></div>
+          <div><h2 className="text-[17px] font-semibold">Knowledge Graph</h2><p className="text-[13px] text-muted">How your projects, notes, tasks and decisions connect. Drag to turn it, click a dot to open it.</p>
+            {data && <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+              {data.kinds.map(k => { const C = CATEGORY[k]; return (
+                <Link key={k} to={`/graph?kinds=${k}`} className="inline-flex items-center gap-1.5 whitespace-nowrap text-[12px] text-ink-2 hover:text-ink">
+                  <span className="size-2 rounded-full" style={{ background: C.color, boxShadow: `0 0 6px ${C.color}` }} />{C.label} <span className="text-muted">{data.nodes.filter((n: any) => n.kind === k).length}</span></Link>) })}
+            </div>}</div>
         </div>
         <div className="relative flex items-center gap-1">
           <Link to="/graph" className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border border-line bg-raised px-3.5 text-[13px] font-medium hover:border-line-strong">Explore Graph <ArrowUpRight className="size-3.5" /></Link>
@@ -268,15 +336,10 @@ function GraphPreview() {
         {g.isLoading ? <div className="flex h-full items-center justify-center text-muted"><Loader2 className="size-5 animate-spin" /></div>
           : !data?.nodes.length ? <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center text-[13.5px] text-muted"><Network className="size-8 text-[#a78bfa]" />The graph fills in as you add memories, projects and documents.<Link to="/memory?new=1" className="text-accent-ink hover:underline">Add your first memory</Link></div>
           : <>
-            <div ref={ref} className="absolute! inset-0" aria-label="Knowledge graph preview: click a node to open it" />
-            {hub && <div className="pointer-events-none absolute z-10" style={{ left: hub.x, top: hub.y, transform: `translate(-50%,-50%) scale(${Math.max(0.4, hub.z)})` }}><Logo className="h-11 w-14 drop-shadow-[0_0_12px_rgba(196,181,253,0.8)]" /></div>}
-            {labels.map(l => { const C = CATEGORY[l.kind]; return (
-              <Link key={l.kind} to={`/graph?kinds=${l.kind}`} style={{ left: l.x, top: l.y, borderColor: `${C.color}66`, boxShadow: `0 0 18px -6px ${C.color}` }}
-                className="absolute z-10 inline-flex -translate-x-1/2 -translate-y-full items-center gap-1.5 whitespace-nowrap rounded-full border bg-[#0b0b14]/85 px-3 py-1 text-[12.5px] font-medium text-ink backdrop-blur hover:bg-[#12121e]">
-                <C.icon className="size-3.5" style={{ color: C.color }} />{C.label} <span className="text-muted">({l.n})</span></Link>) })}
+            <canvas ref={canvas} {...pointer} className="absolute inset-0 size-full touch-none" role="img" aria-label="3D knowledge graph preview: drag to turn it, click a dot to open it" />
             {hover && <div className="pointer-events-none absolute z-20 -translate-x-1/2 translate-y-3 rounded-md border border-line bg-raised px-2 py-1 text-[12px]" style={{ left: hover.x, top: hover.y }}><span className="text-muted">{hover.kind} · </span>{hover.label}</div>}
             <div className="absolute left-5 top-1/2 z-10 flex -translate-y-1/2 flex-col gap-1 rounded-xl border border-line bg-[#0b0b14]/80 p-1 backdrop-blur">
-              {([[Crosshair, 'Fit graph', () => cy.current?.fit(undefined, 40)], [Plus, 'Zoom in', () => zoom(1.25)], [Minus, 'Zoom out', () => zoom(0.8)], [Maximize, 'Open full graph', () => nav('/graph')]] as const).map(([I, l, f]) =>
+              {([[Crosshair, 'Reset view', () => { view.current.zoom = 1; view.current.pitch = 0.35 }], [Plus, 'Zoom in', () => zoom(1.25)], [Minus, 'Zoom out', () => zoom(0.8)], [Maximize, 'Open full graph', () => nav('/graph')]] as const).map(([I, l, f]) =>
                 <button key={l} aria-label={l} title={l} onClick={f} className="flex size-9 items-center justify-center rounded-lg text-ink-2 hover:bg-sunken hover:text-ink"><I className="size-4" /></button>)}
             </div>
           </>}
