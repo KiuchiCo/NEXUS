@@ -625,8 +625,8 @@
   },
   "backend/initdb/01-init.sql": {
     "mtime": 1795707767.709109,
-    "seen": 1795871001.168332,
-    "ast_hash": "",
+    "seen": 1795926888.769032,
+    "ast_hash": "ccecbe1b98ee5f51e1d2e05834478849",
     "semantic_hash": ""
   },
   "backend/migrations/versions/6c8436bcc27a_conversation_external_id.py": {
