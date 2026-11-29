@@ -42,10 +42,11 @@ export default function Settings() {
               ['max_delegations_per_run', 'Max delegations per run', 'number'], ['max_tool_calls_per_run', 'Max tool calls per run', 'number']]} />}
             {tab === 'graphify' && <GraphifyPanel />}
             {tab === 'security' && <><Group k="privacy" s={s.data} title="Privacy" fields={[['send_sensitive_to_external', 'Allow sensitive memories to reach external AI providers', 'bool', 'Off: sensitive memories are only used with local providers such as Ollama.']]} />
-              <Tokens /><Password /></>}
+              <Tokens /><Password /><SignOutEverywhere /></>}
             {tab === 'notifications' && <Group k="notifications" s={s.data} title="Notify me when" fields={[['on_approval', 'An action or task needs approval', 'bool'], ['on_memory_review', 'Memories need review or conflict', 'bool'],
               ['on_failure', 'An agent run fails', 'bool'], ['on_agent_complete', 'An agent run completes', 'bool'], ['on_deadline', 'A task is due within 24 hours or overdue', 'bool'],
               ['on_workflow', 'A workflow needs approval or fails', 'bool'], ['on_integration_error', 'An integration fails', 'bool']]} />}
+            {tab === 'notifications' && <PushDevices />}
             {tab === 'data' && <DataPanel />}
             {tab === 'system' && <SystemPanel />}
           </>}
@@ -255,6 +256,68 @@ function Password() {
         <Field label="New password" hint="At least 8 characters."><Input type="password" autoComplete="new-password" minLength={8} value={f.new} onChange={e => setF({ ...f, new: e.target.value })} /></Field>
         <Button type="submit" className="justify-self-start" disabled={!f.current || f.new.length < 8} loading={save.isPending}>Change password</Button>
       </form>
+    </Card>
+  )
+}
+
+function SignOutEverywhere() {
+  const toast = useToast()
+  const [confirm, setConfirm] = useState(false)
+  const go = useMutation({ mutationFn: () => api.post('/auth/sign-out-everywhere'),
+    onSuccess: r => { auth.set(r.token); setConfirm(false); toast('Signed out of every other device') }, onError: (e: Error) => toast(e.message, 'error') })
+  return (
+    <Card><SectionTitle>Devices</SectionTitle>
+      <p className="mb-3 text-[13px] text-muted">Lost your phone, or signed in somewhere you shouldn't have? This ends every session except this one. Sign-ins and their device are listed under Activity → security.</p>
+      <Button variant="danger" onClick={() => setConfirm(true)}>Sign out of every other device</Button>
+      <Confirm open={confirm} onClose={() => setConfirm(false)} onConfirm={() => go.mutate()} loading={go.isPending} confirmLabel="Sign out everywhere"
+        title="Sign out of every other device?">Your phone, other browsers and installed apps will need to sign in again.</Confirm>
+    </Card>
+  )
+}
+
+const b64 = (s: string) => { const p = '='.repeat((4 - s.length % 4) % 4); return Uint8Array.from(atob((s + p).replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)) }
+
+/** Web Push on this device. On iPhone it works once NEXUS is added to the Home Screen (iOS 16.4+). */
+function PushDevices() {
+  const toast = useToast()
+  const qc = useQueryClient()
+  const devices = useQuery({ queryKey: ['push-devices'], queryFn: () => api.get('/push/devices') })
+  const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
+  const ios = /iPhone|iPad/.test(navigator.userAgent), standalone = matchMedia('(display-mode: standalone)').matches
+  const [sub, setSub] = useState<PushSubscription | null>(null)
+  useEffect(() => { if (supported) navigator.serviceWorker.ready.then(r => r.pushManager.getSubscription()).then(setSub).catch(() => {}) }, [supported])
+  const refresh = () => qc.invalidateQueries({ queryKey: ['push-devices'] })
+  const enable = useMutation({
+    mutationFn: async () => {
+      if (await Notification.requestPermission() !== 'granted') throw new Error('Notifications were not allowed. Turn them on for NEXUS in the device settings.')
+      const { public_key } = await api.get('/push/key')
+      const reg = await navigator.serviceWorker.ready
+      const s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(public_key) })
+      await api.post('/push/subscribe', s.toJSON())
+      setSub(s)
+    },
+    onSuccess: () => { toast('Notifications are on for this device'); refresh() }, onError: (e: Error) => toast(e.message, 'error'),
+  })
+  const disable = useMutation({
+    mutationFn: async () => { if (sub) { await api.post('/push/unsubscribe', { endpoint: sub.endpoint }); await sub.unsubscribe() } setSub(null) },
+    onSuccess: () => { toast('Notifications are off for this device'); refresh() },
+  })
+  const test = useMutation({ mutationFn: () => api.post('/push/test'), onSuccess: r => toast(`Sent to ${r.sent} device(s)`), onError: (e: Error) => toast(e.message, 'error') })
+  const remove = useMutation({ mutationFn: (id: number) => api.post('/push/unsubscribe', { id }), onSuccess: refresh })
+  return (
+    <Card><SectionTitle>Notifications on your devices</SectionTitle>
+      <p className="mb-3 text-[13px] text-muted">The choices above decide what is sent; this sends them to your phone or computer even when NEXUS is closed. Messages are encrypted to the device and kept short.</p>
+      {!supported ? <p className="text-[13px] text-amber">{ios && !standalone ? 'On iPhone, first add NEXUS to your Home Screen (Share → Add to Home Screen), open it from there, then come back here.'
+        : 'This browser cannot receive push notifications.'}</p>
+        : <div className="flex flex-wrap gap-2">
+          {sub ? <Button variant="ghost" loading={disable.isPending} onClick={() => disable.mutate()}>Turn off on this device</Button>
+            : <Button variant="primary" loading={enable.isPending} onClick={() => enable.mutate()}>Turn on for this device</Button>}
+          <Button disabled={!devices.data?.length} loading={test.isPending} onClick={() => test.mutate()}>Send a test</Button>
+        </div>}
+      {devices.data?.length > 0 && <ul className="mt-4 divide-y divide-line text-[13px]">{devices.data.map((d: any) => (
+        <li key={d.id} className="flex items-center gap-3 py-2"><span className="min-w-0 flex-1 truncate">{/iPhone/.test(d.device) ? 'iPhone' : /iPad/.test(d.device) ? 'iPad' : /Mac/.test(d.device) ? 'Mac' : 'Device'} · <span className="text-muted">{d.device}</span></span>
+          <span className="text-[12px] text-muted">{d.last_ok_at ? `last delivered ${ago(d.last_ok_at)}` : 'not used yet'}</span>
+          <Button size="sm" variant="ghost" onClick={() => remove.mutate(d.id)}>Remove</Button></li>))}</ul>}
     </Card>
   )
 }

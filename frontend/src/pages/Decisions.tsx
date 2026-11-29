@@ -85,7 +85,7 @@ function DecisionEditor({ decision, onClose }: { decision: any; onClose: () => v
       const body = { title: f.title, decision: f.decision, context: f.context, rationale: f.rationale, alternatives: f.alternatives, outcome: f.outcome, consequences: f.consequences,
         follow_up: f.follow_up, project_id: f.project_id ? +f.project_id : null, decided_at: new Date(`${f.decided_at}T12:00:00`).toISOString(),
         risks: f.risks, status: f.status, review_at: f.review_at ? new Date(`${f.review_at}T09:00:00`).toISOString() : null }
-      return isNew ? api.post('/decisions', body) : api.patch(`/decisions/${decision.id}`, { ...body, note: f.note })
+      return isNew ? api.post('/decisions', body) : api.patch(`/decisions/${decision.id}`, { ...body, note: f.note, expected_updated_at: decision.updated_at })
     },
     onSuccess: () => { toast(isNew ? 'Decision recorded' : 'Decision updated'); qc.invalidateQueries({ queryKey: ['decisions'] }); qc.invalidateQueries({ queryKey: ['decision'] }); onClose() },
     onError: (e: Error) => toast(e.message, 'error'),

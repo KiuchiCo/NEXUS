@@ -62,7 +62,7 @@ function ProjectEditor({ project, onClose }: { project: any; onClose: () => void
   const save = useMutation({
     mutationFn: () => {
       const body = { name: f.name, description: f.description, status: f.status, objectives: f.objectives, milestones: f.milestones, notes: f.notes }
-      return isNew ? api.post('/projects', body) : api.patch(`/projects/${project.id}`, body)
+      return isNew ? api.post('/projects', body) : api.patch(`/projects/${project.id}`, { ...body, expected_updated_at: project.updated_at })
     },
     onSuccess: p => { toast(isNew ? 'Project created' : 'Project updated'); qc.invalidateQueries({ queryKey: ['projects'] }); qc.invalidateQueries({ queryKey: ['project'] }); onClose(); if (isNew) nav(`/projects/${p.id}`) },
     onError: (e: Error) => toast(e.message, 'error'),
@@ -144,7 +144,7 @@ export function ProjectDetail() {
 
       {tab === 'overview' && (
         <div className="grid gap-6 lg:grid-cols-3">
-          <div className="space-y-6 lg:col-span-2">
+          <div className="min-w-0 space-y-6 lg:col-span-2">
             <ActionCentre projectId={pid} title="Needs attention in this project" limit={5} empty={false} />
             <BriefingPanel projectId={pid} kinds={['project', 'resume']} />
             <Card><SectionTitle>Goals</SectionTitle>
@@ -163,7 +163,7 @@ export function ProjectDetail() {
             </Card>
             {p.notes && <Card><SectionTitle>Notes</SectionTitle><p className="whitespace-pre-wrap text-[13.5px] text-ink-2">{p.notes}</p></Card>}
           </div>
-          <div className="space-y-6">
+          <div className="min-w-0 space-y-6">
             <HealthCard h={p.health} />
             <Card><SectionTitle>Recent decisions</SectionTitle>
               {!p.decisions.length ? <p className="text-[13px] text-muted">None yet.</p> : <ul className="space-y-2.5">{p.decisions.slice(0, 5).map((d: any) =>

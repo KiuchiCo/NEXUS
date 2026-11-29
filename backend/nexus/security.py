@@ -37,7 +37,7 @@ def verify_password(password: str, stored: str) -> bool:
 
 def _sign(body: str, user: User) -> str:
     # Keyed by the password hash too, so changing the password voids every older token.
-    key = (settings.secret_key + user.password_hash).encode()
+    key = (settings.secret_key + user.password_hash + (str(user.token_version) if user.token_version else "")).encode()  # 0 keeps existing sessions valid
     return hmac.new(key, body.encode(), hashlib.sha256).hexdigest()
 
 

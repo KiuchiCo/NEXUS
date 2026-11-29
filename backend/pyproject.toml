@@ -18,6 +18,7 @@ dependencies = [
   "python-docx>=1.1",
   "mcp>=1.2",
   "anthropic>=1.0",
+  "pywebpush>=2.5.0",
 ]
 
 [dependency-groups]

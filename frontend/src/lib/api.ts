@@ -4,7 +4,10 @@ const TOKEN_KEY = 'nexus.token'
 export const auth = {
   get token() { return localStorage.getItem(TOKEN_KEY) },
   set(token: string) { localStorage.setItem(TOKEN_KEY, token) },
-  clear() { localStorage.removeItem(TOKEN_KEY) },
+  clear() {  // signing out also drops unsent chat drafts kept on this device
+    localStorage.removeItem(TOKEN_KEY)
+    Object.keys(localStorage).filter(k => k.startsWith('nexus.draft.')).forEach(k => localStorage.removeItem(k))
+  },
 }
 
 export class ApiError extends Error {

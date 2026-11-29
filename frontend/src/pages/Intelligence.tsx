@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { BookmarkPlus, ChevronDown, Eye, History, ListChecks, Loader2, MessageSquarePlus, Send, Sparkles, Square, Trash2, Wrench } from 'lucide-react'
+import { BookmarkPlus, ChevronDown, Copy, Eye, History, ListChecks, Loader2, MessageSquarePlus, RotateCcw, Send, Sparkles, Square, Trash2, Wrench } from 'lucide-react'
 import { api } from '../lib/api'
 import { Elapsed, progressText } from './Home'
 import { ActionCentre, BriefingPanel, PlannerDialog, ResumeDialog, useActionState } from '../components/Intel'
@@ -21,6 +21,8 @@ export default function Intelligence() {
   })
   const pending = useRef(false)
   const [dialog, setDialog] = useState<'resume' | 'plan' | null>(null)
+  const [find, setFind] = useState('')
+  const sessions = (convs.data ?? []).filter((c: any) => !find || c.title.toLowerCase().includes(find.toLowerCase()))
 
   // ?ask=… from Home / palette: open a fresh session and send it once.
   useEffect(() => {
@@ -36,15 +38,16 @@ export default function Intelligence() {
   }, [params, nav, qc, setParams, toast])
 
   return (
-    <div className="-mt-4 -mb-10 grid h-[calc(100vh-4rem)] grid-cols-1 md:grid-cols-[250px_1fr] md:-mx-8">
+    <div className="-mt-4 -mb-10 grid h-[calc(100dvh-4rem-env(safe-area-inset-top))] grid-cols-1 md:grid-cols-[250px_1fr] md:-mx-8">
       <aside className="hidden flex-col border-r border-line md:flex">
         <div className="flex items-center justify-between px-4 pb-2 pt-6">
           <h2 className="font-semibold text-[18px]">Sessions</h2>
           <IconButton label="New session" onClick={() => create.mutate()}><MessageSquarePlus className="size-4" /></IconButton>
         </div>
+        <div className="px-3 pb-2"><Input value={find} onChange={e => setFind(e.target.value)} placeholder="Search sessions" aria-label="Search sessions" className="h-8 text-[12.5px]" /></div>
         <div className="flex-1 overflow-y-auto px-2 pb-4">
           {convs.isLoading && <Loading />}
-          {convs.data?.map((c: any) => (
+          {sessions.map((c: any) => (
             <Link key={c.id} to={`/intelligence/${c.id}`}
               className={cx('block rounded-md px-2.5 py-2 text-[13px]', String(c.id) === id ? 'bg-surface ring-1 ring-line' : 'hover:bg-sunken')}>
               <div className="truncate text-ink">{c.title}</div>
@@ -69,6 +72,16 @@ export default function Intelligence() {
                   <Button variant="primary" loading={create.isPending} onClick={() => create.mutate()} icon={<MessageSquarePlus className="size-4" />}>Ask NEXUS</Button>
                 </div>
               </div>
+              <section className="mt-6 md:hidden">
+                <h2 className="mb-2 text-[15px] font-semibold">Sessions</h2>
+                <Input value={find} onChange={e => setFind(e.target.value)} placeholder="Search sessions" aria-label="Search sessions" />
+                <ul className="mt-2 divide-y divide-line/70 rounded-xl border border-line">
+                  {sessions.slice(0, find ? 30 : 6).map((c: any) => (
+                    <li key={c.id}><Link to={`/intelligence/${c.id}`} className="flex items-center gap-2 px-3 py-3">
+                      <span className="min-w-0 flex-1 truncate text-[14px]">{c.title}</span><span className="text-[12px] text-muted">{ago(c.updated_at)}</span></Link></li>))}
+                  {!sessions.length && <li className="px-3 py-3 text-[13px] text-muted">{find ? 'No matching sessions.' : 'No sessions yet.'}</li>}
+                </ul>
+              </section>
               <Overview />
               <div className="mt-6 grid gap-6 2xl:grid-cols-2">
                 <ActionCentre limit={7} />
@@ -98,7 +111,8 @@ function Conversation({ id }: { id: number }) {
     refetchInterval: q => (q.state.data?.active_runs?.length ? 2000 : false) })
   const agents = useQuery({ queryKey: ['agents'], queryFn: () => api.get('/agents') })
   const projects = useQuery({ queryKey: ['projects'], queryFn: () => api.get('/projects') })
-  const [text, setText] = useState('')
+  const [text, setText] = useState(() => localStorage.getItem(`nexus.draft.${id}`) ?? '')
+  useEffect(() => { if (text) localStorage.setItem(`nexus.draft.${id}`, text); else localStorage.removeItem(`nexus.draft.${id}`) }, [id, text])
   const [agentId, setAgentId] = useState<string>('')
   const [preview, setPreview] = useState(false)
   const bottom = useRef<HTMLDivElement>(null)
@@ -126,9 +140,10 @@ function Conversation({ id }: { id: number }) {
 
   return (
     <>
-      <div className="flex flex-wrap items-center gap-3 border-b border-line px-6 py-3">
+      <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3 md:px-6">
+        <Link to="/intelligence" className="text-[13px] text-accent-ink md:hidden" aria-label="Back to Intelligence">← Back</Link>
         <h1 className="min-w-0 flex-1 truncate font-semibold text-[19px]">{c.title}</h1>
-        <Select className="h-8 w-48 text-[12.5px]" value={c.project_id ?? ''} onChange={e => patch.mutate({ project_id: e.target.value ? +e.target.value : null })} aria-label="Project context">
+        <Select className="order-last h-8 w-full text-[12.5px] sm:order-none sm:w-48" value={c.project_id ?? ''} onChange={e => patch.mutate({ project_id: e.target.value ? +e.target.value : null })} aria-label="Project context">
           <option value="">No project context</option>
           {projects.data?.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </Select>
@@ -157,18 +172,18 @@ function Conversation({ id }: { id: number }) {
         </div>
       </div>
 
-      <form className="border-t border-line bg-canvas px-6 py-4" onSubmit={e => { e.preventDefault(); if (text.trim()) send.mutate(text) }}>
+      <form className="border-t border-line bg-canvas px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 md:px-6 md:py-4" onSubmit={e => { e.preventDefault(); if (text.trim()) send.mutate(text) }}>
         <div className="mx-auto max-w-3xl">
           <div className="rounded-lg border border-line bg-surface shadow-[var(--shadow-card)] focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/15">
             <textarea value={text} onChange={e => setText(e.target.value)} rows={2} placeholder="Ask, research, analyse, or give an agent a task…"
               onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (text.trim()) send.mutate(text) } }}
               className="block w-full resize-none bg-transparent px-4 pt-3 text-[14px] outline-none placeholder:text-muted/70" />
             <div className="flex items-center gap-2 px-3 pb-2.5">
-              <Select className="h-8 w-52 text-[12.5px]" value={agentId} onChange={e => setAgentId(e.target.value)} aria-label="Agent">
+              <Select className="h-8 min-w-0 flex-1 text-[12.5px] sm:w-52 sm:flex-none" value={agentId} onChange={e => setAgentId(e.target.value)} aria-label="Agent">
                 <option value="">NEXUS Orchestrator</option>
                 {agents.data?.filter((a: any) => a.slug !== 'orchestrator' && a.status === 'active').map((a: any) => <option key={a.id} value={a.id}>{a.name}</option>)}
               </Select>
-              <Button type="button" size="sm" variant="ghost" icon={<Eye className="size-3.5" />} disabled={!text.trim()} onClick={() => setPreview(true)}>Preview context</Button>
+              <Button type="button" size="sm" variant="ghost" icon={<Eye className="size-3.5" />} disabled={!text.trim()} onClick={() => setPreview(true)} aria-label="Preview context"><span className="hidden sm:inline">Preview context</span></Button>
               <Button type="submit" size="sm" variant="primary" className="ml-auto" loading={send.isPending} icon={<Send className="size-3.5" />}>Send</Button>
             </div>
           </div>
@@ -181,6 +196,8 @@ function Conversation({ id }: { id: number }) {
 }
 
 function MessageView({ m, convId, agents }: { m: any; convId: number; agents: any[] }) {
+  const toast = useToast()
+  const qc = useQueryClient()
   const [open, setOpen] = useState(false)
   const [remember, setRemember] = useState(false)
   if (m.role === 'user') {
@@ -202,6 +219,9 @@ function MessageView({ m, convId, agents }: { m: any; convId: number; agents: an
           {r.context?.hits?.length ?? 0} sources · {tools.length} tool calls · {(r.tokens_in + r.tokens_out).toLocaleString()} tokens
         </Button>}
         <Button size="sm" variant="ghost" icon={<BookmarkPlus className="size-3.5" />} onClick={() => setRemember(true)}>Remember</Button>
+        <Button size="sm" variant="ghost" icon={<Copy className="size-3.5" />} onClick={() => navigator.clipboard.writeText(m.content).then(() => toast('Copied'))}>Copy</Button>
+        {r?.status === 'failed' && <Button size="sm" variant="ghost" icon={<RotateCcw className="size-3.5" />}
+          onClick={() => api.post(`/agents/runs/${r.id}/retry`).then(() => { toast('Trying again'); qc.invalidateQueries({ queryKey: ['conversation', convId] }) }, (e: Error) => toast(e.message, 'error'))}>Retry</Button>}
       </div>
       {open && r && <RunTrace run={r} />}
       {remember && <RememberDialog convId={convId} message={m} onClose={() => setRemember(false)} />}

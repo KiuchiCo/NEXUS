@@ -10,7 +10,7 @@ from .. import events
 from ..db import get_db
 from ..models import Agent, AgentRun, Project, Task
 from ..services import intelligence, memory, providers, records
-from .common import get_or_404, page, router, row
+from .common import check_fresh, get_or_404, page, router, row
 
 r = router("tasks", "tasks")
 Status = Literal["proposed", "backlog", "todo", "in_progress", "blocked", "done", "cancelled", "rejected"]
@@ -46,6 +46,7 @@ class TaskPatch(BaseModel):
     notes: str | None = None
     context: str | None = None
     criteria: str | None = None
+    expected_updated_at: datetime | None = None
 
 
 def _validate_refs(db: Session, data: dict, task_id: int | None = None) -> None:
@@ -130,6 +131,7 @@ def detail(tid: int, db: Session = Depends(get_db)):
 def update(tid: int, body: TaskPatch, db: Session = Depends(get_db)):
     t = get_or_404(db, Task, tid)
     data = body.model_dump(exclude_unset=True)
+    check_fresh(t, data)
     _validate_refs(db, data, tid)
     apply_task_update(db, t, data, "user")
     db.commit()

@@ -56,11 +56,11 @@ export function ActionCentre({ projectId, limit = 8, exclude = [], title = 'Acti
             return (
               <li key={a.key} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2.5">
                 <Badge tone={KIND_TONE[a.kind] ?? 'neutral'} className="w-[76px] justify-center">{KIND_LABEL[a.kind] ?? a.kind}</Badge>
-                <div className="min-w-0 flex-1">
+                <div className="min-w-[11rem] flex-1">
                   <div className="line-clamp-2 text-[13.5px] leading-snug">{a.link && a.link !== '/' ? <Link to={a.link} className="hover:underline">{a.title}</Link> : a.title}</div>
                   <div className="line-clamp-2 text-[12px] text-muted">{a.reason}</div>
                 </div>
-                <div className="flex items-center gap-1">
+                <div className="ml-auto flex items-center gap-1">
                   {a.verbs.includes('approve') && <>
                     <Button size="sm" variant="ghost" icon={<Shield className="size-3.5" />} onClick={() => act.mutate({ path: `/approvals/${ref.ref_id}/review`, msg: 'Security Agent is reviewing this action' })}>Security review</Button>
                     <Button size="sm" variant="ghost" onClick={() => act.mutate({ path: `/approvals/${ref.ref_id}/reject`, msg: 'Rejected' })}>Reject</Button>

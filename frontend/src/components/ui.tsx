@@ -244,10 +244,10 @@ export function Confirm({ open, onClose, onConfirm, title, children, confirmLabe
 /* ---------- Tabs ---------- */
 export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: { id: T; label: string; count?: number }[]; value: T; onChange: (t: T) => void }) {
   return (
-    <div role="tablist" className="mb-5 flex gap-5 border-b border-line">
+    <div role="tablist" className="mb-5 flex gap-5 overflow-x-auto border-b border-line [scrollbar-width:none]">
       {tabs.map(t => (
         <button key={t.id} role="tab" aria-selected={value === t.id} onClick={() => onChange(t.id)}
-          className={cx('-mb-px border-b-2 pb-2.5 text-[13.5px] transition-colors', value === t.id ? 'border-accent font-medium text-ink' : 'border-transparent text-muted hover:text-ink')}>
+          className={cx('-mb-px shrink-0 whitespace-nowrap border-b-2 pb-2.5 text-[13.5px] transition-colors', value === t.id ? 'border-accent font-medium text-ink' : 'border-transparent text-muted hover:text-ink')}>
           {t.label}{t.count !== undefined && <span className="ml-1.5 text-[12px] text-muted">{t.count}</span>}
         </button>
       ))}

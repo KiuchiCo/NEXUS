@@ -87,6 +87,13 @@ encrypted at rest and never returned to the browser.
 | Connections | GitHub, Notion, Google Drive, Google Calendar, Slack, IMAP email, local files; MCP servers; tool registry with approval toggles |
 | Settings | Providers and routing, memory and retrieval, agent limits, Graphify, privacy, access tokens for external agents, notifications, data export, live system diagnostics with a fix for each problem |
 
+## NEXUS on your iPhone
+
+The same NEXUS (same database, memory and agents on your Mac) from your phone, at home or away, through a private
+Tailscale network with HTTPS: run `scripts/nexus-remote.sh`, open the printed address in Safari, sign in, and
+**Share → Add to Home Screen**. Phone layout with a tab bar, offline handling, push notifications and edit-conflict
+protection are built in. Full setup, security and troubleshooting: [docs/MOBILE.md](docs/MOBILE.md).
+
 ## Claude gateway: Claude thinks, NEXUS remembers
 
 Use Claude on your own subscription (Claude Code, the Claude desktop app, Cowork) with NEXUS as its memory. NEXUS
@@ -94,7 +101,8 @@ never calls Claude and no Anthropic API key is involved.
 
 - **Claude Code (automatic):** two hooks in `~/.claude/settings.json` run `scripts/claude_nexus_hook.py`.
   *UserPromptSubmit* adds the most relevant NEXUS context (preferences, the project matched from the working folder,
-  memories, decisions, documents, past sessions) to each prompt; *Stop* records the finished exchange. Each Claude Code
+  memories, decisions, documents, past sessions) to each prompt; *Stop* records the finished exchange, saving your prompt and Claude's answer together as one memory (Memory → *Claude
+conversations & activity history*). Each Claude Code
   session becomes a NEXUS session (“Claude Code · …”), linked to its project, searchable, and mined for proposed
   memories by the local model only. The hook never blocks Claude: if NEXUS is down it does nothing. Turn it off for one
   session with `NEXUS_GATEWAY=off`.
@@ -122,7 +130,7 @@ Tools: `search_memory`, `get_memory`, `create_memory`, `update_memory`, `search_
 ## Tests
 
 ```bash
-cd backend && uv run pytest          # 80 tests against the real Postgres/pgvector test database (nexus_test)
+cd backend && uv run pytest          # 86 tests against the real Postgres/pgvector test database (nexus_test)
 ```
 
 ```bash
@@ -131,6 +139,7 @@ cd frontend && npx vitest run && npx tsc -b
 
 ## Documentation
 
+- [docs/MOBILE.md](docs/MOBILE.md) — iPhone access, Home Screen install, notifications, troubleshooting
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — architecture, database, memory, retrieval, agents, security, integrations, limitations
 - [GRAPHIFY_GUIDE.md](GRAPHIFY_GUIDE.md) — Graphify installation, update pipeline, queries and the development workflow
 - [CLAUDE.md](CLAUDE.md) — rules for AI coding sessions in this repository

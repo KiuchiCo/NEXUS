@@ -306,9 +306,9 @@ function GraphPreview() {
   const zoom = (f: number) => { view.current.zoom = Math.max(0.5, Math.min(3, view.current.zoom * f)) }
   return (
     <div className="panel relative flex min-h-[520px] flex-col overflow-hidden">
-      <div className="relative z-20 flex items-start justify-between gap-3 px-6 pt-5">
-        <div className="flex items-start gap-3">
-          <Network className="mt-0.5 size-6 text-ink-2" strokeWidth={1.6} />
+      <div className="relative z-20 flex flex-wrap items-start justify-between gap-3 px-5 pt-5 md:px-6">
+        <div className="flex min-w-[15rem] flex-1 items-start gap-3">
+          <Network className="mt-0.5 size-6 shrink-0 text-ink-2" strokeWidth={1.6} />
           <div><h2 className="text-[17px] font-semibold">Knowledge Graph</h2><p className="text-[13px] text-muted">How your projects, notes, tasks and decisions connect. Drag to turn it, click a dot to open it.</p>
             {data && <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
               {data.kinds.map(k => { const C = CATEGORY[k]; return (

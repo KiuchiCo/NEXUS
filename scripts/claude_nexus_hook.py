@@ -2,7 +2,7 @@
 """Claude Code → NEXUS gateway hook (installed in ~/.claude/settings.json).
 
 UserPromptSubmit: adds the most relevant NEXUS context (memories, project, decisions, past sessions) to the prompt.
-Stop:             records the finished exchange (your prompt and Claude's answer) in NEXUS.
+Stop:             records the finished exchange (your prompt and Claude's answer, as one memory) in NEXUS.
 
 It never blocks or breaks Claude: if NEXUS is down, slow or the token is missing, it exits quietly.
 Token: ~/.config/nexus/claude-gateway-token (chmod 600). Set NEXUS_GATEWAY=off to skip a session."""
@@ -37,9 +37,26 @@ def _text(content) -> str | None:
     return None
 
 
-def last_exchange(path: str) -> tuple[str, str]:
-    """The last thing the user typed and every text block Claude wrote after it (tool calls are left out)."""
-    user, answer = "", []
+def _prompt(text: str) -> str | None:
+    """What the user did in this entry, or None if the entry is not a new turn (e.g. command output)."""
+    text = NOISE.sub("", text).strip()
+    if not text or text.startswith(("<local-command", "<bash-stdout", "<bash-stderr")):
+        return None
+    shell = re.search(r"<bash-input>(.*?)</bash-input>", text, re.S)
+    if shell:  # a "!" shell command typed by the user
+        return "$ " + shell.group(1).strip()
+    cmd = re.search(r"<command-name>(.*?)</command-name>", text, re.S)
+    if cmd:  # a slash command
+        args = re.search(r"<command-args>(.*?)</command-args>", text, re.S)
+        return (cmd.group(1).strip() + " " + (args.group(1).strip() if args else "")).strip()
+    if text.startswith("<"):  # other wrapped entries (notifications, events) are not the user typing
+        return None
+    return text
+
+
+def last_exchange(path: str) -> tuple[str, str, str | None]:
+    """The last thing the user did, every text block Claude wrote after it (tool calls left out), and the turn's id."""
+    user, answer, turn = "", [], None
     with open(path) as f:
         for line in f:
             try:
@@ -51,12 +68,12 @@ def last_exchange(path: str) -> tuple[str, str]:
             msg = e.get("message") or {}
             if e.get("type") == "user":
                 t = _text(msg.get("content"))
-                t = NOISE.sub("", t or "").strip()
-                if t and not t.startswith(("<command-", "<local-command", "<bash-")):
-                    user, answer = t, []
+                p = _prompt(t) if t is not None else None
+                if p:
+                    user, answer, turn = p, [], e.get("promptId") or e.get("uuid")
             elif e.get("type") == "assistant" and user:
                 answer += [b["text"] for b in msg.get("content") or [] if isinstance(b, dict) and b.get("type") == "text" and b.get("text", "").strip()]
-    return user, "\n\n".join(answer)
+    return user, "\n\n".join(answer), turn
 
 
 def main() -> None:
@@ -73,9 +90,9 @@ def main() -> None:
             print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext":
                   "Relevant context from NEXUS, the user's memory (cite as [type#id]; use only if it helps):\n" + out["text"]}}))
     elif ev.get("hook_event_name") == "Stop" and ev.get("transcript_path"):
-        user, answer = last_exchange(ev["transcript_path"])
+        user, answer, turn = last_exchange(ev["transcript_path"])
         if user or answer:
-            post("/api/gateway/exchange", {**base, "user_message": user, "assistant_message": answer}, timeout=5)
+            post("/api/gateway/exchange", {**base, "user_message": user, "assistant_message": answer, "turn_id": turn}, timeout=5)
 
 
 if __name__ == "__main__":

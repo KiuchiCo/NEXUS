@@ -99,7 +99,7 @@ export default function GraphPage() {
 
       <aside className="overflow-y-auto border-l border-line bg-surface">
         {selected ? <NodePanel id={selected} onNavigate={setSelected} onExpand={expand} onClose={() => setSelected(null)} />
-          : <div className="p-6 text-[13px] text-muted"><h2 className="mb-2 font-semibold text-[18px] text-ink">Explore</h2>Select a node to see its details and relationships. Double-click a node to expand its neighbourhood. Scroll to zoom, drag to pan.</div>}
+          : <div className="p-6 text-[13px] text-muted"><h2 className="mb-2 font-semibold text-[18px] text-ink">Explore</h2>Select a node to see its details and relationships. Double-click (double-tap on a phone) a node to expand its neighbourhood. Scroll or pinch to zoom, drag to pan.</div>}
       </aside>
       {adding && <AddDialog mode={adding} selected={selected} onClose={() => { setAdding(null); qc.invalidateQueries({ queryKey: ['graph'] }) }} />}
     </div>

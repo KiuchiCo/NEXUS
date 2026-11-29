@@ -39,6 +39,7 @@ export default function Shell({ children, user, onLogout }: { children: ReactNod
   const [palette, setPalette] = useState(false)
   const [mobileNav, setMobileNav] = useState(false)
   const loc = useLocation()
+  const inChat = /^\/intelligence\/\d+/.test(loc.pathname)  // a conversation uses the full height, like a messaging app
   useEffect(() => setMobileNav(false), [loc.pathname])
   useEffect(() => {
     const h = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette(p => !p) } }
@@ -91,15 +92,14 @@ export default function Shell({ children, user, onLogout }: { children: ReactNod
       <aside className="sticky top-0 hidden h-screen w-[256px] shrink-0 overflow-y-auto border-r border-line bg-[#08080f]/90 lg:block">{sidebar}</aside>
       {mobileNav && (
         <div className="fixed inset-0 z-40 bg-black/60 lg:hidden" onClick={() => setMobileNav(false)}>
-          <aside className="h-full w-[256px] overflow-y-auto border-r border-line bg-[#08080f] animate-rise" onClick={e => e.stopPropagation()}>{sidebar}</aside>
+          <aside className="h-full w-[min(280px,85vw)] overflow-y-auto border-r border-line bg-[#08080f] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] animate-rise" onClick={e => e.stopPropagation()}>{sidebar}</aside>
         </div>
       )}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-16 items-center gap-3 px-4 backdrop-blur-md md:px-8">
-          <IconButton label="Open navigation" className="lg:hidden" onClick={() => setMobileNav(true)}><Menu className="size-4" /></IconButton>
+        <header className="sticky top-0 z-30 flex min-h-16 items-center gap-3 px-4 pt-[env(safe-area-inset-top)] backdrop-blur-md md:px-8">
           <button onClick={() => setPalette(true)}
-            className="mx-auto flex h-10 w-full max-w-[640px] items-center gap-3 rounded-xl border border-line bg-surface/80 px-4 text-[13.5px] text-muted transition-colors hover:border-line-strong">
-            <Search className="size-4" /><span className="flex-1 truncate text-left">Search memories, projects, documents, or ask NEXUS…</span>
+            className="mx-auto flex h-10 w-full min-w-0 max-w-[640px] items-center gap-3 rounded-xl border border-line bg-surface/80 px-4 text-[13.5px] text-muted transition-colors hover:border-line-strong">
+            <Search className="size-4 shrink-0" /><span className="min-w-0 flex-1 truncate text-left">Search memories, projects, documents, or ask NEXUS…</span>
             <kbd className="hidden rounded-md border border-line bg-raised px-1.5 py-0.5 text-[11px] text-ink-2 sm:inline">⌘ K</kbd>
           </button>
           <div className="flex items-center gap-2">
@@ -107,9 +107,50 @@ export default function Shell({ children, user, onLogout }: { children: ReactNod
             <Link to="/settings" aria-label="Account" className="hidden size-9 items-center justify-center rounded-full border border-line bg-raised text-[13px] font-medium text-ink hover:border-line-strong sm:flex">{user.username[0]?.toUpperCase()}</Link>
           </div>
         </header>
-        <main className="mx-auto w-full max-w-[1480px] flex-1 px-4 pb-10 pt-4 md:px-8">{children}</main>
+        <Offline live={live} />
+        <main className={cx('mx-auto w-full max-w-[1480px] flex-1 px-4 pt-4 md:px-8 lg:pb-10', inChat ? 'pb-10' : 'pb-[calc(5.5rem+env(safe-area-inset-bottom))]')}>{children}</main>
       </div>
+      {!inChat && <TabBar onMore={() => setMobileNav(true)} />}
       {palette && <Palette onClose={() => setPalette(false)} />}
+    </div>
+  )
+}
+
+// Phones and tablets: the five places people go most, one thumb away. Everything else is under "More".
+const TABS = [{ to: '/', label: 'Home', icon: Home }, { to: '/intelligence', label: 'Intelligence', icon: Sparkles },
+  { to: '/tasks', label: 'Tasks', icon: CheckSquare }, { to: '/memory', label: 'Memory', icon: Brain }]
+
+function TabBar({ onMore }: { onMore: () => void }) {
+  const loc = useLocation()
+  const inMore = !TABS.some(t => t.to === '/' ? loc.pathname === '/' : loc.pathname.startsWith(t.to))
+  const cls = (on: boolean) => cx('flex min-h-14 flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium', on ? 'text-white' : 'text-muted')
+  return (
+    <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-line bg-[#08080f]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden">
+      {TABS.map(t => (
+        <NavLink key={t.to} to={t.to} end={t.to === '/'} className={({ isActive }) => cls(isActive)}>
+          {({ isActive }) => <><t.icon className={cx('size-5', isActive && 'text-[#c4b5fd]')} strokeWidth={1.8} />{t.label}</>}
+        </NavLink>))}
+      <button onClick={onMore} className={cls(inMore)} aria-label="More sections"><Menu className={cx('size-5', inMore && 'text-[#c4b5fd]')} strokeWidth={1.8} />More</button>
+    </nav>
+  )
+}
+
+/** Says plainly when NEXUS cannot be reached, instead of letting requests fail silently. */
+function Offline({ live }: { live: boolean }) {
+  const [online, setOnline] = useState(navigator.onLine)
+  const [grace, setGrace] = useState(true)  // the socket needs a moment to connect after start-up
+  useEffect(() => {
+    const on = () => setOnline(true), off = () => setOnline(false)
+    window.addEventListener('online', on); window.addEventListener('offline', off)
+    const t = setTimeout(() => setGrace(false), 6000)
+    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); clearTimeout(t) }
+  }, [])
+  if (online && (live || grace)) return null
+  return (
+    <div role="status" className="mx-4 mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-amber/40 bg-amber-soft px-3 py-2 text-[12.5px] text-ink-2 md:mx-8">
+      <span className="min-w-0 flex-1">{online ? 'Reconnecting to NEXUS… You are seeing the last loaded data; live updates resume when the connection is back.'
+        : 'No internet connection. You are seeing the last loaded data. Changes cannot be saved until you are back online.'}</span>
+      <button onClick={() => location.reload()} className="rounded-md border border-line px-2 py-1 text-[12px] hover:bg-sunken">Retry</button>
     </div>
   )
 }

@@ -49,6 +49,7 @@ class ExchangeIn(BaseModel):
     title: str | None = Field(None, max_length=200)
     cwd: str | None = Field(None, max_length=1000)
     project_id: int | None = None
+    turn_id: str | None = Field(None, max_length=100)  # the client's id for this prompt; a repeat updates the turn
 
 
 @r.post("/exchange", status_code=202)
@@ -56,5 +57,5 @@ def exchange(body: ExchangeIn, t: ApiToken = Depends(token("conversations:write"
     """Queued: returns at once so Claude is never slowed down; storing, indexing and extraction run in the background."""
     gateway.record_later(source=body.source, session_id=body.session_id, user_text=body.user_message,
                          assistant_text=body.assistant_message, title=body.title, cwd=body.cwd, project_id=body.project_id,
-                         actor=f"external:{t.name}")
+                         actor=f"external:{t.name}", turn_id=body.turn_id)
     return {"queued": True}

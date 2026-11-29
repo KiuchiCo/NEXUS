@@ -163,12 +163,42 @@ Claude runs on the user's subscription; NEXUS is its memory and never calls Clau
 `context.assemble(external=True)` (no sensitive records, only AI-cleared documents), matches the working folder to a
 project by name, and excludes the session's own conversation. `gateway.record()` stores each exchange in a
 `conversations` row keyed by `external_id` (`claude-code:<session>` / `claude-desktop:<session>`, migration
-`6c8436bcc27a`), redacted and capped at 20k characters per message, ignores a turn reported twice, re-indexes the
-latest 120 messages, and proposes memories with the Memory agent's model only when that model is local.
+`6c8436bcc27a`), redacted and capped at 20k characters per message, re-indexes the latest 120 messages, and proposes
+memories with the Memory agent's model only when that model is local. Each exchange is also saved as **one episodic
+memory** (prompt as title, prompt and answer as content, category `conversations`); facts extracted from it link back
+to it with `DERIVED_FROM`. Turns are keyed by the client's prompt id (`messages.turn_id`, migration `2b237767a3c0`):
+a turn reported again updates its messages and memory instead of adding new ones. The Claude Code hook treats typed
+prompts, `!` shell commands and slash commands as turns; command output and notifications are not.
 `POST /api/gateway/recall` and `/api/gateway/exchange` take an access token (`memory:read`, `conversations:write`),
 not a browser session; exchanges are queued so the hook returns immediately. Claude Code's hooks call these
 endpoints; the desktop app uses the MCP tools `recall` and `log_exchange` (registered only when `NEXUS_CLIENT` is not
 `claude-code`, so hooked clients cannot double-record).
+
+## Mobile access and cross-device use
+
+One NEXUS instance serves every device; the phone is another client of the same API (see docs/MOBILE.md).
+
+- **Access:** `scripts/nexus-remote.sh` runs `tailscale serve --https=443 http://127.0.0.1:8000`: HTTPS with a tailnet
+  certificate, reachable only by the owner's Tailscale devices. NEXUS and Postgres stay on loopback. Live mode
+  (`NEXUS_LIVE=1`) runs `vite build --watch` so the :8000 build the phone uses stays current.
+- **PWA:** `frontend/public/sw.js` caches the app shell only (navigation network-first with an offline fallback,
+  hashed assets cache-first) and never `/api`; registered in production builds only. iPhone meta tags,
+  `viewport-fit=cover` and safe-area padding; inputs are 16px on touch screens so iOS doesn't zoom.
+- **Mobile shell:** a bottom tab bar under `lg` (Home, Intelligence, Tasks, Memory, More = the full navigation drawer),
+  hidden inside a conversation so the composer sits at the bottom. An offline/reconnecting banner. Session list and
+  search on the Intelligence page for phones; copy and retry on answers; drafts kept per conversation in
+  localStorage and cleared on sign-out.
+- **Sync:** the existing WebSocket invalidates queries on every event; after a dropped connection the client reloads
+  everything, and it reconnects immediately on `visibilitychange`/`online`. PATCH on tasks, memories, projects and
+  decisions accepts `expected_updated_at` and answers 409 if the record changed since (`api/common.check_fresh`);
+  the edit forms send it.
+- **Sessions:** tokens are signed with the secret, the password hash and `users.token_version`;
+  `POST /api/auth/sign-out-everywhere` bumps the version (migration `bd022d75e999`). Sign-ins and failures are logged
+  with the device's user agent.
+- **Push:** `services/push.py` mirrors every in-app `Notification` (so existing notification settings decide what is
+  sent) to `push_subscriptions` via Web Push (`pywebpush`, VAPID key generated once and stored encrypted in the
+  settings table, never returned). Gone devices (404/410) are removed. `api/push.py`: key, subscribe, unsubscribe,
+  devices, test.
 
 ## Diagnostics
 
@@ -197,7 +227,7 @@ about an hour; a full OAuth client flow is not implemented.
 
 ## Testing
 
-- Backend: 80 pytest tests against a real Postgres/pgvector database (`nexus_test`), with the real Alembic
+- Backend: 86 pytest tests against a real Postgres/pgvector database (`nexus_test`), with the real Alembic
   migration, deterministic hash embeddings and a scripted fake LLM. They cover auth, security helpers, memory
   CRUD/versions/provenance/redaction, hybrid search, dedupe and reinforcement, extraction, consolidation,
   bulk actions, linking, graph and path queries, projects and tasks, agent tool loop, permissions, approvals,
@@ -223,6 +253,8 @@ about an hour; a full OAuth client flow is not implemented.
 - Rate limiting and the realtime bus are in-process (single worker). Use Redis for multi-worker deployments.
 - Slack and IMAP are verify-only; Google needs a manually supplied short-lived access token.
 - OCR for scanned PDFs is not included.
+- Phone access needs the Mac awake with NEXUS running, and Tailscale on both devices. Push delivery to a real iPhone
+  could not be tested from the development machine (it needs the installed app on a phone).
 - The Claude desktop app and Cowork record exchanges only when Claude follows the connector's instructions; only
   Claude Code (hooks) is guaranteed to record every exchange.
 - Briefings, plans and analyses on a local 7B model take 30–90 s and can be generic; the attached facts are the

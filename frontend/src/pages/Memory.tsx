@@ -52,7 +52,7 @@ export default function MemoryPage() {
             </div>
             <Select className="w-48" value={filters.layer} onChange={e => setFilters(f => ({ ...f, layer: e.target.value }))} aria-label="Kind">
               <option value="">Everything you saved</option><option value="semantic">Facts & preferences</option><option value="procedural">How-tos & instructions</option>
-              <option value="project">Project context</option><option value="episodic">Automatic activity history</option>
+              <option value="project">Project context</option><option value="episodic">Claude conversations & activity history</option>
             </Select>
             <Select className="w-40" value={filters.category} onChange={e => setFilters(f => ({ ...f, category: e.target.value }))} aria-label="Category">
               <option value="">All categories</option>{stats.data?.categories?.map((c: string) => <option key={c} value={c}>{c} {stats.data.by_category?.[c] ? `(${stats.data.by_category[c]})` : ''}</option>)}
@@ -123,7 +123,7 @@ export function MemoryEditor({ memory, onClose }: { memory: any; onClose: () => 
       const title = f.title.trim() || f.content.trim().split(/(?<=[.!?])\s|\n/)[0].slice(0, 120)
       const body = { title, content: f.content, layer: f.layer, type: f.type, category: (f.category || 'knowledge').trim().toLowerCase(), tags: f.tags, importance: +f.importance, confidence: +f.confidence,
         privacy: f.privacy, pinned: f.pinned, project_id: f.project_id ? +f.project_id : null, expires_at: f.expires_at ? new Date(`${f.expires_at}T23:59:59`).toISOString() : null }
-      return isNew ? api.post('/memory', body) : api.patch(`/memory/${memory.id}`, body)
+      return isNew ? api.post('/memory', body) : api.patch(`/memory/${memory.id}`, { ...body, expected_updated_at: memory.updated_at })
     },
     onSuccess: (r: any) => { toast(isNew ? (r.possible_duplicates?.length ? `Stored. Note: similar to “${r.possible_duplicates[0].title}”` : 'Memory stored') : 'Memory updated'); qc.invalidateQueries({ queryKey: ['memories'] }); qc.invalidateQueries({ queryKey: ['memory'] }); onClose() },
     onError: (e: Error) => toast(e.message, 'error'),

@@ -2,9 +2,11 @@
   "name": "NEXUS",
   "short_name": "NEXUS",
   "description": "Your private AI workspace that remembers your work.",
+  "id": "/",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "orientation": "any",
   "background_color": "#06060b",
   "theme_color": "#06060b",
   "icons": [

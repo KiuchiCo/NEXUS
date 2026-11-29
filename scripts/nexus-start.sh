@@ -17,6 +17,8 @@ until docker compose exec -T db pg_isready -U nexus >/dev/null 2>&1; do sleep 1;
 # pages instantly (Vite hot reload) and backend edits reload the API; nothing needs a restart.
 if [ "${NEXUS_LIVE:-0}" = "1" ]; then
   (cd backend && .venv/bin/uvicorn nexus.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir nexus --timeout-graceful-shutdown 3) &
+  # The phone (via Tailscale) uses the built app on :8000; keep that build current too.
+  (cd frontend && npm run build -- --watch --logLevel warn) &
   cd frontend && exec npm run dev -- --port 5173 --strictPort
 fi
 

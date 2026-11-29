@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -39,16 +39,30 @@ def setup(body: Creds, db: Session = Depends(get_db)):
 
 
 @r.post("/login", dependencies=[Depends(limiter("login", 10))])
-def login(body: Creds, db: Session = Depends(get_db)):
+def login(body: Creds, request: Request, db: Session = Depends(get_db)):
     u = db.scalar(select(User).where(User.username == body.username))
+    device = request.headers.get("user-agent", "unknown device")[:160]
     if not u or not verify_password(body.password, u.password_hash):
+        events.log(db, "security.login_failed", f"Failed sign-in for '{body.username[:80]}' from {device}", actor="system", level="warn")
+        db.commit()
         raise HTTPException(401, "Invalid username or password")
+    events.log(db, "security.login", f"Signed in from {device}", actor=u.username)  # so a new device is visible in Activity
+    db.commit()
     return {"token": make_token(u), "user": {"id": u.id, "username": u.username}}
 
 
 @r.get("/me")
 def me(user: User = Depends(current_user)):
     return {"id": user.id, "username": user.username}
+
+
+@r.post("/sign-out-everywhere")
+def sign_out_everywhere(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """For a lost or shared device: every existing session stops working; this one gets a fresh token."""
+    user.token_version = (user.token_version or 0) + 1
+    events.log(db, "security.sessions_revoked", "Signed out of every device", actor=user.username, level="warn")
+    db.commit()
+    return {"ok": True, "token": make_token(user)}
 
 
 @r.post("/password")

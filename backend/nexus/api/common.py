@@ -30,3 +30,12 @@ def get_or_404(db: Session, model, id_: int):
 def page(db: Session, q, limit: int, offset: int) -> tuple[list, int]:
     total = db.scalar(select(func.count()).select_from(q.order_by(None).subquery()))
     return list(db.scalars(q.limit(min(limit, 200)).offset(offset))), total
+
+
+def check_fresh(obj, data: dict) -> None:
+    """Edit-conflict guard for two devices: if the client says which version it edited (expected_updated_at) and the
+    record changed since, refuse instead of silently overwriting the other device's change."""
+    expected = data.pop("expected_updated_at", None)
+    if expected and obj.updated_at and abs((obj.updated_at - expected).total_seconds()) > 0.001:
+        raise HTTPException(409, f"This was changed elsewhere at {obj.updated_at.astimezone():%H:%M:%S}. "
+                                 "Reload to see the latest version, then make your edit again.")

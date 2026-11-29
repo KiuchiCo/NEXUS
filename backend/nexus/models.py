@@ -29,6 +29,7 @@ class User(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     username: Mapped[str] = mapped_column(String(80), unique=True)
     password_hash: Mapped[str] = mapped_column(String(300))
+    token_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # bump = sign out every device
     created_at: Mapped[datetime] = created()
 
 
@@ -296,6 +297,7 @@ class Message(Base):
     role: Mapped[str] = mapped_column(String(20))
     content: Mapped[str] = mapped_column(Text)
     run_id: Mapped[int | None] = mapped_column(ForeignKey("agent_runs.id", ondelete="SET NULL"))
+    turn_id: Mapped[str | None] = mapped_column(String(100), index=True)  # gateway: the client's prompt id for this turn
     created_at: Mapped[datetime] = created()
 
 
@@ -442,3 +444,15 @@ class ActionState(Base):
     state: Mapped[str] = mapped_column(String(20))  # dismissed|snoozed|accepted
     until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = updated()
+
+
+class PushSubscription(Base):
+    """A device that receives NEXUS notifications through Web Push (e.g. NEXUS installed on an iPhone Home Screen)."""
+    __tablename__ = "push_subscriptions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    endpoint: Mapped[str] = mapped_column(Text, unique=True)
+    keys: Mapped[dict] = mapped_column(J, default=dict)  # p256dh + auth, from the browser
+    device: Mapped[str] = mapped_column(String(200), default="")
+    failures: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    last_ok_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = created()

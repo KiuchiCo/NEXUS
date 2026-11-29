@@ -75,6 +75,30 @@ def test_hook_reads_the_last_exchange_only(tmp_path):
         {"type": "assistant", "isSidechain": True, "message": {"content": [{"type": "text", "text": "subagent chatter"}]}},
         {"type": "assistant", "message": {"content": [{"type": "text", "text": "Fixed: the token check was inverted."}]}},
     ]
+    shell = [{"type": "user", "promptId": "p-9", "message": {"content": "<bash-input>git status</bash-input><bash-stdout>clean</bash-stdout>"}},
+             {"type": "assistant", "message": {"content": [{"type": "text", "text": "Nothing to commit."}]}}]
     t = tmp_path / "t.jsonl"
     t.write_text("\n".join(json.dumps(x) for x in lines) + "\nnot json\n")
-    assert hook.last_exchange(str(t)) == ("Fix the login bug", "Looking.\n\nFixed: the token check was inverted.")
+    assert hook.last_exchange(str(t))[:2] == ("Fix the login bug", "Looking.\n\nFixed: the token check was inverted.")
+    # A shell command the user ran is its own turn, so later answers are not glued onto the previous prompt.
+    t.write_text("\n".join(json.dumps(x) for x in lines + shell))
+    assert hook.last_exchange(str(t)) == ("$ git status", "Nothing to commit.", "p-9")
+
+
+def test_each_exchange_is_one_memory_updated_by_turn(client, db):
+    from nexus.models import Memory, MemorySource, Message
+    tok = _token(client, ["conversations:write"])
+    h = {"Authorization": f"Bearer {tok}"}
+    base = {"source": "claude-code", "session_id": "turns-1", "user_message": "Explain the importer retry policy"}
+    client.post("/api/gateway/exchange", json={**base, "assistant_message": "Retries three times", "turn_id": "t1"}, headers=h)
+    client.post("/api/gateway/exchange", json={**base, "assistant_message": "Retries three times with backoff.", "turn_id": "t1"}, headers=h)
+    client.post("/api/gateway/exchange", json={**base, "user_message": "$ git status", "assistant_message": "Clean tree.", "turn_id": "t2"}, headers=h)
+    gateway.wait()
+    db.expire_all()
+    src = db.query(MemorySource).filter(MemorySource.detail == "turn:t1").one()
+    m = db.get(Memory, src.memory_id)
+    assert m.layer == "episodic" and m.status == "active" and m.title == "Claude Code: Explain the importer retry policy"
+    assert "Prompt:\nExplain the importer retry policy" in m.content and "Answer:\nRetries three times with backoff." in m.content
+    msgs = db.query(Message).filter(Message.conversation_id == src.source_id).order_by(Message.id).all()
+    assert [(x.role, x.turn_id) for x in msgs] == [("user", "t1"), ("assistant", "t1"), ("user", "t2"), ("assistant", "t2")]
+    assert msgs[1].content == "Retries three times with backoff."  # the repeat updated the turn instead of adding one

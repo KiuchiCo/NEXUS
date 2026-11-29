@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Literal
 
 from fastapi import Depends
@@ -9,7 +10,7 @@ from .. import events
 from ..db import get_db
 from ..models import Agent, Decision, Document, Memory, Project, Task
 from ..services import graph, intelligence, records
-from .common import get_or_404, router, row
+from .common import check_fresh, get_or_404, router, row
 
 r = router("projects", "projects")
 Status = Literal["planning", "active", "paused", "done", "archived"]
@@ -31,6 +32,7 @@ class ProjectPatch(BaseModel):
     objectives: list[str] | None = None
     milestones: list[dict] | None = None
     notes: str | None = None
+    expected_updated_at: datetime | None = None
 
 
 def progress(db: Session) -> dict[int, dict]:
@@ -101,7 +103,9 @@ def detail(pid: int, db: Session = Depends(get_db)):
 @r.patch("/{pid}")
 def update(pid: int, body: ProjectPatch, db: Session = Depends(get_db)):
     p = get_or_404(db, Project, pid)
-    for k, v in body.model_dump(exclude_unset=True).items():
+    data = body.model_dump(exclude_unset=True)
+    check_fresh(p, data)
+    for k, v in data.items():
         setattr(p, k, v)
     records.sync(db, p)
     events.log(db, "project.updated", f"Project updated: {p.name}", entity_type="project", entity_id=p.id)

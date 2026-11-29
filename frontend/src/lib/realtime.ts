@@ -15,15 +15,19 @@ export function useRealtime(): boolean {
   const qc = useQueryClient()
   const [live, setLive] = useState(false)
   useEffect(() => {
-    let ws: WebSocket | null = null, retry = 0, stopped = false, timer: number | undefined
+    let ws: WebSocket | null = null, retry = 0, stopped = false, timer: number | undefined, dropped = false
     const connect = () => {
       if (!auth.token) return
       const proto = location.protocol === 'https:' ? 'wss' : 'ws'
       ws = new WebSocket(`${proto}://${location.host}/api/ws`)
       // Token goes in the first message, not the URL: URLs end up in server access logs.
-      ws.onopen = () => { ws?.send(JSON.stringify({ token: auth.token })); retry = 0; setLive(true) }
+      ws.onopen = () => {
+        ws?.send(JSON.stringify({ token: auth.token })); retry = 0; setLive(true)
+        if (dropped) qc.invalidateQueries()  // catch up on changes made on other devices while this one was away
+        dropped = false
+      }
       ws.onclose = () => {
-        setLive(false)
+        setLive(false); dropped = true
         if (!stopped) timer = window.setTimeout(connect, Math.min(15000, 1000 * 2 ** retry++))
       }
       ws.onmessage = m => {
@@ -42,8 +46,16 @@ export function useRealtime(): boolean {
         }
       }
     }
+    // Phones suspend sockets in the background; reconnect at once when the app comes back instead of waiting.
+    const wake = () => {
+      if (document.visibilityState === 'visible' && ws?.readyState !== WebSocket.OPEN && ws?.readyState !== WebSocket.CONNECTING) {
+        clearTimeout(timer); retry = 0; connect()
+      }
+    }
+    document.addEventListener('visibilitychange', wake)
+    window.addEventListener('online', wake)
     connect()
-    return () => { stopped = true; clearTimeout(timer); ws?.close() }
+    return () => { stopped = true; clearTimeout(timer); ws?.close(); document.removeEventListener('visibilitychange', wake); window.removeEventListener('online', wake) }
   }, [qc])
   return live
 }

@@ -10,7 +10,7 @@ from .. import events
 from ..db import get_db
 from ..models import Decision, Project, Task
 from ..services import intelligence, providers, records
-from .common import get_or_404, page, router, row
+from .common import check_fresh, get_or_404, page, router, row
 
 r = router("decisions", "decisions")
 DStatus = Literal["proposed", "active", "superseded", "reversed"]
@@ -50,6 +50,7 @@ class DecisionPatch(BaseModel):
     status: DStatus | None = None
     review_at: datetime | None = None
     note: str = Field("", max_length=1000)  # why it changed; kept in the history
+    expected_updated_at: datetime | None = None
 
 
 TRACKED = ("title", "decision", "rationale", "alternatives", "status", "outcome", "risks", "review_at")
@@ -99,6 +100,7 @@ def detail(did: int, db: Session = Depends(get_db)):
 def update(did: int, body: DecisionPatch, db: Session = Depends(get_db)):
     d = get_or_404(db, Decision, did)
     data = body.model_dump(exclude_unset=True)
+    check_fresh(d, data)
     note = data.pop("note", "")
     if data.get("project_id"):
         get_or_404(db, Project, data["project_id"])

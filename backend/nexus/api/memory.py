@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..models import AgentRun, Memory, MemorySource, MemoryVersion, Project
 from ..services import graph, memory as svc
-from .common import get_or_404, page, router, row
+from .common import check_fresh, get_or_404, page, router, row
 
 r = router("memory", "memory")
 Layer = Literal["episodic", "semantic", "procedural", "project"]
@@ -50,6 +50,7 @@ class MemoryPatch(BaseModel):
     pinned: bool | None = None
     verified: bool | None = None
     expires_at: datetime | None = None
+    expected_updated_at: datetime | None = None
 
 
 @r.get("")
@@ -72,7 +73,7 @@ def list_memories(q: str | None = None, layer: str | None = None, type: str | No
             s = s.where(col == val)
     if status is None:
         s = s.where(Memory.status != "archived")
-    if layer is None:  # automatic activity history only shows when asked for
+    if layer is None and category is None:  # history (incl. Claude exchanges) only shows when asked for
         s = s.where(Memory.layer != "episodic")
     if tag:
         s = s.where(Memory.tags.contains([tag]))
@@ -185,7 +186,9 @@ def _usage(db: Session, mid: int) -> dict:
 @r.patch("/{mid}")
 def update(mid: int, body: MemoryPatch, db: Session = Depends(get_db)):
     m = get_or_404(db, Memory, mid)
-    svc.update(db, m, body.model_dump(exclude_unset=True))
+    data = body.model_dump(exclude_unset=True)
+    check_fresh(m, data)
+    svc.update(db, m, data)
     db.commit()
     return row(m)
 

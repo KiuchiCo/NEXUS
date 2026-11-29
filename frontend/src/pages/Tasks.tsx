@@ -108,7 +108,7 @@ export function TaskEditor({ task, onClose }: { task: any; onClose: () => void }
         project_id: f.project_id ? +f.project_id : null, assigned_agent_id: f.assigned_agent_id ? +f.assigned_agent_id : null,
         parent_id: f.parent_id ? +f.parent_id : null, due_date: f.due_date ? new Date(`${f.due_date}T23:59:59`).toISOString() : null } // end of the picked local day
       if (!isNew) { body.status = f.status; body.progress = +f.progress } else body.status = f.status
-      return isNew ? api.post('/tasks', body) : api.patch(`/tasks/${task.id}`, body)
+      return isNew ? api.post('/tasks', body) : api.patch(`/tasks/${task.id}`, { ...body, expected_updated_at: task.updated_at })
     },
     onSuccess: () => { toast(isNew ? 'Task created' : 'Task updated'); qc.invalidateQueries({ queryKey: ['tasks'] }); qc.invalidateQueries({ queryKey: ['task'] }); qc.invalidateQueries({ queryKey: ['project'] }); onClose() },
     onError: (e: Error) => toast(e.message, 'error'),
