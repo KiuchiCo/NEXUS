@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import events
-from .api import (agents, ai, auth, connectors, decisions, documents, graph, hub, insights, memory, projects, search, system, tasks,
+from .api import (agents, ai, auth, connectors, decisions, documents, gateway, graph, hub, insights, memory, projects, search, system, tasks,
                   tokens, workflows)
 from .config import ROOT, settings
 from .db import SessionLocal
@@ -40,7 +40,7 @@ app = FastAPI(title="NEXUS API", version="0.1.0", lifespan=lifespan,
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins.split(","), allow_credentials=True,
                    allow_methods=["*"], allow_headers=["*"])
 
-for module in (auth, memory, projects, tasks, decisions, documents, search, graph, ai, agents, workflows, system, connectors, insights, hub,
+for module in (auth, memory, projects, tasks, decisions, documents, search, graph, ai, agents, workflows, system, connectors, insights, hub, gateway,
                tokens):
     for name in dir(module):
         obj = getattr(module, name)

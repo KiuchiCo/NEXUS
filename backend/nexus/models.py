@@ -284,6 +284,7 @@ class Conversation(Base):
     project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id", ondelete="SET NULL"))
     agent_id: Mapped[int | None] = mapped_column(ForeignKey("agents.id", ondelete="SET NULL"))
     retain: Mapped[bool] = mapped_column(Boolean, default=True)
+    external_id: Mapped[str | None] = mapped_column(String(200), unique=True)  # e.g. claude-code:<session id> (gateway)
     created_at: Mapped[datetime] = created()
     updated_at: Mapped[datetime] = updated()
 

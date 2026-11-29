@@ -40,13 +40,17 @@ NEXUS registers a running Ollama automatically on first start. Production build:
 ## Run NEXUS as an app (no dev servers)
 
 `scripts/nexus-start.sh` starts the database, applies migrations, rebuilds the interface when it changed, and serves
-everything at **http://localhost:8000**. To start it automatically at login (and restart it if it crashes):
+everything at **http://localhost:8000**. The login item runs it in **live mode** (`NEXUS_LIVE=1`): open
+**http://localhost:5173**, and code changes show up without a restart. Interface edits hot-swap into open pages
+and backend edits reload the API; data changes already stream in over the WebSocket. To use the built app on
+:8000 instead, remove the `EnvironmentVariables` entry from the plist. To start it automatically at login (and
+restart it if it crashes):
 
 ```bash
 cp scripts/com.nexus.app.plist ~/Library/LaunchAgents/ && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.nexus.app.plist
 ```
 
-Then open http://localhost:8000 once and install it as an app:
+Then open http://localhost:5173 (or :8000 without live mode) once and install it as an app:
 - **Chrome / Edge / Arc:** ⋮ menu → *Cast, save and share* → *Install page as app…* (or the install icon in the address bar).
 - **Safari:** File → *Add to Dock*.
 
@@ -83,6 +87,25 @@ encrypted at rest and never returned to the browser.
 | Connections | GitHub, Notion, Google Drive, Google Calendar, Slack, IMAP email, local files; MCP servers; tool registry with approval toggles |
 | Settings | Providers and routing, memory and retrieval, agent limits, Graphify, privacy, access tokens for external agents, notifications, data export, live system diagnostics with a fix for each problem |
 
+## Claude gateway: Claude thinks, NEXUS remembers
+
+Use Claude on your own subscription (Claude Code, the Claude desktop app, Cowork) with NEXUS as its memory. NEXUS
+never calls Claude and no Anthropic API key is involved.
+
+- **Claude Code (automatic):** two hooks in `~/.claude/settings.json` run `scripts/claude_nexus_hook.py`.
+  *UserPromptSubmit* adds the most relevant NEXUS context (preferences, the project matched from the working folder,
+  memories, decisions, documents, past sessions) to each prompt; *Stop* records the finished exchange. Each Claude Code
+  session becomes a NEXUS session (“Claude Code · …”), linked to its project, searchable, and mined for proposed
+  memories by the local model only. The hook never blocks Claude: if NEXUS is down it does nothing. Turn it off for one
+  session with `NEXUS_GATEWAY=off`.
+- **Claude desktop app and Cowork:** NEXUS is a local connector (`claude_desktop_config.json`, `NEXUS_CLIENT=claude-desktop`).
+  Its instructions ask Claude to call `recall` before answering and `log_exchange` after every answer. This relies on
+  Claude following the instructions; it has no hooks to enforce it.
+- **Token:** a dedicated “Claude gateway” access token in `~/.config/nexus/claude-gateway-token` (mode 600). Revoke it
+  in Settings → Security & access to cut Claude off at once.
+- Context sent to Claude follows the external-provider rules: no `sensitive` records, only documents cleared for AI.
+  Secrets are redacted before an exchange is stored.
+
 ## External agents (MCP)
 
 Create a token in **Settings → Security & access**, then connect, for example from Claude Code (the UI shows
@@ -94,12 +117,12 @@ claude mcp add nexus --env NEXUS_MCP_TOKEN=nxs_… --env PYTHONPATH=/path/to/NEX
 
 Tools: `search_memory`, `get_memory`, `create_memory`, `update_memory`, `search_graph`, `graph_relationships`,
 `project_context`, `list_decisions`, `list_tasks`, `create_task`, `update_task`, `search_documents`,
-`get_document`, `codebase_query`. Every call checks the token's scopes; writes are attributed and queued for review.
+`get_document`, `codebase_query`, `recall`, and `log_exchange` (clients without hooks). Every call checks the token's scopes; writes are attributed and queued for review.
 
 ## Tests
 
 ```bash
-cd backend && uv run pytest          # 76 tests against the real Postgres/pgvector test database (nexus_test)
+cd backend && uv run pytest          # 80 tests against the real Postgres/pgvector test database (nexus_test)
 ```
 
 ```bash

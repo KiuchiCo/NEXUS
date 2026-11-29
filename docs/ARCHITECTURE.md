@@ -18,7 +18,9 @@ FastAPI (backend/nexus)
   │                task breakdown, decision analysis, document tasks, workflow drafts)
   ├─ events.py     activity log + notifications + post-commit fan-out to WebSockets and the workflow engine
   ├─ security.py   scrypt passwords, HMAC session tokens, Fernet credential encryption, redaction, rate limits
-  └─ mcp_server.py NEXUS exposed to external agents over MCP (stdio), scoped by access tokens
+  ├─ mcp_server.py NEXUS exposed to external agents over MCP (stdio), scoped by access tokens
+  └─ gateway       services/gateway.py + api/gateway.py: Claude (Code, desktop, Cowork) recalls NEXUS context before
+                   answering and records every exchange; Claude Code via hooks (scripts/claude_nexus_hook.py)
 PostgreSQL 17 + pgvector (docker compose, port 5433)
 Ollama (local chat models + nomic-embed-text embeddings), optional cloud providers
 Graphify (graphify-out/graph.json): development-time codebase graph
@@ -155,6 +157,19 @@ as a new memory with an `import` source. Memories can also be verified, split (p
 sources, the original is archived and linked with `DERIVED_FROM`), restored from the archive, and show how often
 agents retrieved them (from stored run context).
 
+## Claude gateway
+
+Claude runs on the user's subscription; NEXUS is its memory and never calls Claude. `gateway.recall()` reuses
+`context.assemble(external=True)` (no sensitive records, only AI-cleared documents), matches the working folder to a
+project by name, and excludes the session's own conversation. `gateway.record()` stores each exchange in a
+`conversations` row keyed by `external_id` (`claude-code:<session>` / `claude-desktop:<session>`, migration
+`6c8436bcc27a`), redacted and capped at 20k characters per message, ignores a turn reported twice, re-indexes the
+latest 120 messages, and proposes memories with the Memory agent's model only when that model is local.
+`POST /api/gateway/recall` and `/api/gateway/exchange` take an access token (`memory:read`, `conversations:write`),
+not a browser session; exchanges are queued so the hook returns immediately. Claude Code's hooks call these
+endpoints; the desktop app uses the MCP tools `recall` and `log_exchange` (registered only when `NEXUS_CLIENT` is not
+`claude-code`, so hooked clients cannot double-record).
+
 ## Diagnostics
 
 `GET /system/diagnostics` runs live checks (database latency, a real embedding call, scheduler heartbeat, stuck or
@@ -182,7 +197,7 @@ about an hour; a full OAuth client flow is not implemented.
 
 ## Testing
 
-- Backend: 76 pytest tests against a real Postgres/pgvector database (`nexus_test`), with the real Alembic
+- Backend: 80 pytest tests against a real Postgres/pgvector database (`nexus_test`), with the real Alembic
   migration, deterministic hash embeddings and a scripted fake LLM. They cover auth, security helpers, memory
   CRUD/versions/provenance/redaction, hybrid search, dedupe and reinforcement, extraction, consolidation,
   bulk actions, linking, graph and path queries, projects and tasks, agent tool loop, permissions, approvals,
@@ -208,6 +223,8 @@ about an hour; a full OAuth client flow is not implemented.
 - Rate limiting and the realtime bus are in-process (single worker). Use Redis for multi-worker deployments.
 - Slack and IMAP are verify-only; Google needs a manually supplied short-lived access token.
 - OCR for scanned PDFs is not included.
+- The Claude desktop app and Cowork record exchanges only when Claude follows the connector's instructions; only
+  Claude Code (hooks) is guaranteed to record every exchange.
 - Briefings, plans and analyses on a local 7B model take 30–90 s and can be generic; the attached facts are the
   source of truth. Plan tasks can be edited, reordered within a phase and removed, not moved between phases.
 - The activity feed's project filter covers events about the project and about its tasks, memories, decisions,

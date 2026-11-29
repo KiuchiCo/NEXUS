@@ -93,9 +93,9 @@ def render(pkg: dict, budget: int) -> str:
         p = pkg["project"]
         parts.append(f"## Active project: {p['name']} ({p['status']})\n{p['description']}\n"
                      + "".join(f"- Objective: {o}\n" for o in p["objectives"])
-                     + "Open tasks:\n" + "\n".join(f"- {t}" for t in p["open_tasks"])
-                     + "\nRecent decisions:\n" + "\n".join(f"- {d}" for d in p["recent_decisions"])
-                     + (f"\nLast continuation record [document#{p['last_session']['document_id']}]:\n{p['last_session']['text']}" if p.get("last_session") else ""))
+                     + ("Open tasks:\n" + "\n".join(f"- {t}" for t in p["open_tasks"]) + "\n" if p["open_tasks"] else "")
+                     + ("Recent decisions:\n" + "\n".join(f"- {d}" for d in p["recent_decisions"]) + "\n" if p["recent_decisions"] else "")
+                     + (f"Last continuation record [document#{p['last_session']['document_id']}]:\n{p['last_session']['text']}" if p.get("last_session") else ""))
     if pkg["hits"]:
         parts.append("## Relevant knowledge (cite as [type#id])\n" + "\n".join(
             f"[{h['ref_type']}#{h['ref_id']}] {h['title']}: {h['snippet']}" for h in pkg["hits"]))

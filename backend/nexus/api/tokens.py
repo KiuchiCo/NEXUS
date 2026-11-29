@@ -19,6 +19,7 @@ SCOPES = {
     "graph:read": "Search the knowledge graph and read relationships", "projects:read": "Read project context",
     "decisions:read": "Read the decision log", "tasks:read": "Read tasks", "tasks:write": "Create and update tasks",
     "documents:read": "Search and read documents", "code:read": "Query the Graphify codebase graph",
+    "conversations:write": "Record Claude conversations into NEXUS (the Claude gateway)",
 }
 
 

@@ -241,10 +241,6 @@ function GraphPreview() {
       const v = view.current
       if (!still && !v.drag) v.yaw += 0.0018
       ctx.clearRect(0, 0, w, h)
-      // Floor axes give the scene its depth cue.
-      ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; ctx.strokeStyle = 'rgba(148,163,184,0.16)'; ctx.lineWidth = 1
-      const o = { x: -1.25, y: -1.05, z: -1.25 }, O = project(o)
-      line(O, project({ ...o, x: 1.25 })); line(O, project({ ...o, z: 1.25 })); line(O, project({ ...o, y: 1.05 }))
       ctx.globalCompositeOperation = 'lighter'
       for (const [a, b] of data.scene.links) {
         const A = project(a), B = project(b)

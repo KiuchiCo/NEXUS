@@ -5,6 +5,7 @@
 <dict>
   <key>Label</key><string>com.nexus.app</string>
   <key>ProgramArguments</key><array><string>/Users/Business/NEXUS/scripts/nexus-start.sh</string></array>
+  <key>EnvironmentVariables</key><dict><key>NEXUS_LIVE</key><string>1</string></dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
   <key>ThrottleInterval</key><integer>15</integer>

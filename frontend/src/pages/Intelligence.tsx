@@ -48,7 +48,8 @@ export default function Intelligence() {
             <Link key={c.id} to={`/intelligence/${c.id}`}
               className={cx('block rounded-md px-2.5 py-2 text-[13px]', String(c.id) === id ? 'bg-surface ring-1 ring-line' : 'hover:bg-sunken')}>
               <div className="truncate text-ink">{c.title}</div>
-              <div className="flex items-center gap-1.5 text-[11.5px] text-muted">{ago(c.updated_at)}{!c.retain && <Badge>transient</Badge>}</div>
+              <div className="flex items-center gap-1.5 text-[11.5px] text-muted">{ago(c.updated_at)}{!c.retain && <Badge>transient</Badge>}
+                {c.external_id && <Badge tone="violet">{c.external_id.startsWith('claude-code:') ? 'Claude Code' : 'Claude'}</Badge>}</div>
             </Link>
           ))}
           {convs.data?.length === 0 && <p className="px-2.5 py-3 text-[12.5px] text-muted">No sessions yet.</p>}

@@ -12,8 +12,8 @@
     "semantic_hash": ""
   },
   "CLAUDE.md": {
-    "mtime": 1795870944.074255,
-    "seen": 1795871001.168406,
+    "mtime": 1795871028.7454753,
+    "seen": 1795871033.871992,
     "ast_hash": "7d33fca5eca3fa1409ba7e32dab51406",
     "semantic_hash": ""
   },
@@ -48,8 +48,8 @@
     "semantic_hash": ""
   },
   "backend/nexus/api/agents.py": {
-    "mtime": 1795869339.5239182,
-    "seen": 1795870889.3375201,
+    "mtime": 1795871028.750757,
+    "seen": 1795871033.870904,
     "ast_hash": "0b4da5b352464ecd2b13dc4d5db768b5",
     "semantic_hash": ""
   },
@@ -78,14 +78,14 @@
     "semantic_hash": ""
   },
   "backend/nexus/api/decisions.py": {
-    "mtime": 1795869294.7309048,
-    "seen": 1795870889.3376079,
+    "mtime": 1795871028.7524028,
+    "seen": 1795871033.870989,
     "ast_hash": "194adcd1a3b09fb8a2407744b62d3e7b",
     "semantic_hash": ""
   },
   "backend/nexus/api/documents.py": {
-    "mtime": 1795869348.0608938,
-    "seen": 1795870889.337609,
+    "mtime": 1795871028.7586436,
+    "seen": 1795871033.87099,
     "ast_hash": "4bbe1dbd78bb70cf8646fbdb3eb30f67",
     "semantic_hash": ""
   },
@@ -96,14 +96,14 @@
     "semantic_hash": ""
   },
   "backend/nexus/api/memory.py": {
-    "mtime": 1795869382.591562,
-    "seen": 1795870889.337632,
+    "mtime": 1795871028.7701175,
+    "seen": 1795871033.8710132,
     "ast_hash": "3278308cf432b8bfa1a715e8a8d86e8a",
     "semantic_hash": ""
   },
   "backend/nexus/api/projects.py": {
-    "mtime": 1795869311.4895804,
-    "seen": 1795870889.337632,
+    "mtime": 1795871028.7705808,
+    "seen": 1795871033.8710139,
     "ast_hash": "b54ec2e95a83f9034461112bdce63ed4",
     "semantic_hash": ""
   },
@@ -114,20 +114,20 @@
     "semantic_hash": ""
   },
   "backend/nexus/api/system.py": {
-    "mtime": 1795870790.176079,
-    "seen": 1795870889.337654,
+    "mtime": 1795871028.7712116,
+    "seen": 1795871033.8710358,
     "ast_hash": "5aa43afaa13669cd7858324fdd8b74c9",
     "semantic_hash": ""
   },
   "backend/nexus/api/tasks.py": {
-    "mtime": 1795869268.3609836,
-    "seen": 1795870889.337655,
+    "mtime": 1795871028.7900841,
+    "seen": 1795871033.871037,
     "ast_hash": "bcf13b856d93969cd08674875eacedd6",
     "semantic_hash": ""
   },
   "backend/nexus/api/workflows.py": {
-    "mtime": 1795870719.197552,
-    "seen": 1795870889.337677,
+    "mtime": 1795871028.797536,
+    "seen": 1795871033.871059,
     "ast_hash": "275bb9ce879c9491d534ebd650831ae8",
     "semantic_hash": ""
   },
@@ -144,21 +144,21 @@
     "semantic_hash": ""
   },
   "backend/nexus/events.py": {
-    "mtime": 1795869518.7677617,
-    "seen": 1795870889.3377159,
+    "mtime": 1795871028.8023648,
+    "seen": 1795871033.871097,
     "ast_hash": "34ca5d2cea042b5e2fd198e299ebffa3",
     "semantic_hash": ""
   },
   "backend/nexus/main.py": {
-    "mtime": 1795869250.898986,
-    "seen": 1795870889.3377159,
-    "ast_hash": "e4bd54bdd62e74f65962d5d1631f2e9a",
+    "mtime": 1795926630.7149174,
+    "seen": 1795926820.929915,
+    "ast_hash": "c74107632a52da3ba7c54781a46e74d5",
     "semantic_hash": ""
   },
   "backend/nexus/models.py": {
-    "mtime": 1795869031.1800754,
-    "seen": 1795870889.337736,
-    "ast_hash": "393f76ed45046b09f37919cc77958413",
+    "mtime": 1795926592.823247,
+    "seen": 1795926820.9299169,
+    "ast_hash": "2bbec8452838e5b32b5156dd4ce430fe",
     "semantic_hash": ""
   },
   "backend/nexus/security.py": {
@@ -174,15 +174,15 @@
     "semantic_hash": ""
   },
   "backend/nexus/services/agents.py": {
-    "mtime": 1795869277.85505,
-    "seen": 1795870889.337782,
+    "mtime": 1795871028.8065956,
+    "seen": 1795871033.871177,
     "ast_hash": "ceb059fddf1db6c21c30734d635f814b",
     "semantic_hash": ""
   },
   "backend/nexus/services/context.py": {
-    "mtime": 1795869304.1205,
-    "seen": 1795870889.337783,
-    "ast_hash": "60807e1bde535c8b82c1acf75a739e36",
+    "mtime": 1795926734.282103,
+    "seen": 1795926820.930017,
+    "ast_hash": "bed1eed802b9b2574c364bc566041d6f",
     "semantic_hash": ""
   },
   "backend/nexus/services/documents.py": {
@@ -222,8 +222,8 @@
     "semantic_hash": ""
   },
   "backend/nexus/services/memory.py": {
-    "mtime": 1795869392.3729515,
-    "seen": 1795870889.3379462,
+    "mtime": 1795871028.8239007,
+    "seen": 1795871033.871347,
     "ast_hash": "4cc5383b6e9f494492f201c3bc07337a",
     "semantic_hash": ""
   },
@@ -234,9 +234,9 @@
     "semantic_hash": ""
   },
   "backend/nexus/services/records.py": {
-    "mtime": 1795707982.983363,
-    "seen": 1795708828.269067,
-    "ast_hash": "cdbd8202b01efd67f4295c00206520e4",
+    "mtime": 1795926592.8238845,
+    "seen": 1795926820.930389,
+    "ast_hash": "eb94ecd3248eb6dd4684b1f94d7408d7",
     "semantic_hash": ""
   },
   "backend/nexus/services/seed.py": {
@@ -258,8 +258,8 @@
     "semantic_hash": ""
   },
   "backend/nexus/services/workflows.py": {
-    "mtime": 1795870689.130381,
-    "seen": 1795870889.338061,
+    "mtime": 1795871028.8298593,
+    "seen": 1795871033.8714519,
     "ast_hash": "1f41229c090a2126b987b2170ff72cca",
     "semantic_hash": ""
   },
@@ -318,8 +318,8 @@
     "semantic_hash": ""
   },
   ".claude/launch.json": {
-    "mtime": 1795870849.5575662,
-    "seen": 1795870889.337343,
+    "mtime": 1795871028.7438176,
+    "seen": 1795871033.8707478,
     "ast_hash": "43abf35a7586f4eb7ed2d62430518576",
     "semantic_hash": ""
   },
@@ -330,26 +330,26 @@
     "semantic_hash": ""
   },
   "backend/nexus/api/insights.py": {
-    "mtime": 1795869208.2953804,
-    "seen": 1795870889.337631,
+    "mtime": 1795871028.7666554,
+    "seen": 1795871033.8710132,
     "ast_hash": "fbed118eb2709aa44c19b3d15f28253f",
     "semantic_hash": ""
   },
   "backend/nexus/api/tokens.py": {
-    "mtime": 1795710684.0746264,
-    "seen": 1795711174.221278,
-    "ast_hash": "c9a5e1a36079126d4280f8f725948253",
+    "mtime": 1795926630.7140598,
+    "seen": 1795926820.929787,
+    "ast_hash": "69a5ea74e81affcaf0910735a1dcf227",
     "semantic_hash": ""
   },
   "backend/nexus/mcp_server.py": {
-    "mtime": 1795714025.4707613,
-    "seen": 1795714186.7702122,
-    "ast_hash": "951d33d43aad49c57f5f143c2f770408",
+    "mtime": 1795926652.4709811,
+    "seen": 1795926820.929916,
+    "ast_hash": "24e3f8caf96ad2827bbc85eeb1683ad9",
     "semantic_hash": ""
   },
   "backend/nexus/services/extraction.py": {
-    "mtime": 1795870061.506551,
-    "seen": 1795870889.337829,
+    "mtime": 1795871028.8138924,
+    "seen": 1795871033.871237,
     "ast_hash": "1b11bfe643759cb7e68a904fdc22cbc5",
     "semantic_hash": ""
   },
@@ -372,8 +372,8 @@
     "semantic_hash": ""
   },
   "frontend/src/components/Shell.tsx": {
-    "mtime": 1795869666.9028382,
-    "seen": 1795870889.338306,
+    "mtime": 1795871028.8452232,
+    "seen": 1795871033.8716748,
     "ast_hash": "0eb7d8c6f4909a0b7fbed2b50ea0d8a7",
     "semantic_hash": ""
   },
@@ -408,14 +408,14 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/Activity.tsx": {
-    "mtime": 1795869862.384157,
-    "seen": 1795870889.338455,
+    "mtime": 1795871028.8509228,
+    "seen": 1795871033.871815,
     "ast_hash": "eabbe2f7a47494694f49ee3cffde0ee5",
     "semantic_hash": ""
   },
   "frontend/src/pages/Agents.tsx": {
-    "mtime": 1795869824.196276,
-    "seen": 1795870889.3384562,
+    "mtime": 1795871028.8542495,
+    "seen": 1795871033.871816,
     "ast_hash": "d042a4c2197644aea0cebe2ac2282c20",
     "semantic_hash": ""
   },
@@ -426,14 +426,14 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/Decisions.tsx": {
-    "mtime": 1795869751.4936194,
-    "seen": 1795870889.338478,
+    "mtime": 1795871028.8553317,
+    "seen": 1795871033.87184,
     "ast_hash": "12d487db0742dd41cd199d53b975cf64",
     "semantic_hash": ""
   },
   "frontend/src/pages/Documents.tsx": {
-    "mtime": 1795869842.6086972,
-    "seen": 1795870889.338479,
+    "mtime": 1795871028.8759897,
+    "seen": 1795871033.871841,
     "ast_hash": "a605340b2576a705a6ac5396b5c75ef5",
     "semantic_hash": ""
   },
@@ -444,15 +444,15 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/Home.tsx": {
-    "mtime": 1795869663.950193,
-    "seen": 1795870889.338502,
-    "ast_hash": "196515f444111e0aea69dcddf5485a0a",
+    "mtime": 1795925878.6718721,
+    "seen": 1795926820.9314501,
+    "ast_hash": "b8d91f14eca978b052476ff1c3dd9e4d",
     "semantic_hash": ""
   },
   "frontend/src/pages/Intelligence.tsx": {
-    "mtime": 1795869960.8366406,
-    "seen": 1795870889.338502,
-    "ast_hash": "1d5edb3001fbe15aed1fd9cd9363e143",
+    "mtime": 1795926788.973874,
+    "seen": 1795926820.9314508,
+    "ast_hash": "a75df60c8bb29442615cb5139fad1bea",
     "semantic_hash": ""
   },
   "frontend/src/pages/Login.tsx": {
@@ -462,14 +462,14 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/Memory.tsx": {
-    "mtime": 1795869790.46004,
-    "seen": 1795870889.3385248,
+    "mtime": 1795871028.8843186,
+    "seen": 1795871033.871884,
     "ast_hash": "75c5b0b3e3509151a4d123ded977bdfd",
     "semantic_hash": ""
   },
   "frontend/src/pages/Projects.tsx": {
-    "mtime": 1795869723.337725,
-    "seen": 1795870889.3385248,
+    "mtime": 1795871028.8849006,
+    "seen": 1795871033.871885,
     "ast_hash": "48ddcfa8ff0fe8fa2e2dd143d05be20f",
     "semantic_hash": ""
   },
@@ -480,20 +480,20 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/Settings.tsx": {
-    "mtime": 1795869855.7331233,
-    "seen": 1795870889.338548,
+    "mtime": 1795871028.8858669,
+    "seen": 1795871033.871906,
     "ast_hash": "b82716603cf9a13d29926b0385f14acd",
     "semantic_hash": ""
   },
   "frontend/src/pages/Tasks.tsx": {
-    "mtime": 1795870363.3463984,
-    "seen": 1795870889.338548,
+    "mtime": 1795871028.8884287,
+    "seen": 1795871033.871906,
     "ast_hash": "5aee616b0517eb271c40d8d9b929d448",
     "semantic_hash": ""
   },
   "frontend/src/pages/Workflows.tsx": {
-    "mtime": 1795870724.6080804,
-    "seen": 1795870889.338549,
+    "mtime": 1795871028.8903313,
+    "seen": 1795871033.871907,
     "ast_hash": "fd5b1336045bb30d027299e2ee60be65",
     "semantic_hash": ""
   },
@@ -546,21 +546,21 @@
     "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1795870936.426369,
-    "seen": 1795871001.168407,
-    "ast_hash": "446e62c164c761e0d7fc0b1ef52f9808",
+    "mtime": 1795926810.2089036,
+    "seen": 1795926820.931856,
+    "ast_hash": "c116af59139ea609787a6dbc54adad7c",
     "semantic_hash": ""
   },
   "docs/ARCHITECTURE.md": {
-    "mtime": 1795870936.425835,
-    "seen": 1795871001.1684082,
-    "ast_hash": "0ebbb108b16bc8ef484a26acc2056970",
+    "mtime": 1795926810.2095745,
+    "seen": 1795926820.9318569,
+    "ast_hash": "248a0afce1b3ddabe81242198111bd3e",
     "semantic_hash": ""
   },
   "scripts/nexus-start.sh": {
-    "mtime": 1795736505.0781412,
-    "seen": 1795736850.253288,
-    "ast_hash": "067fdd91ff569fe1f0a8980526cfdad1",
+    "mtime": 1795871434.1699145,
+    "seen": 1795926820.931778,
+    "ast_hash": "6432823c279783ad7e10ea66707c80f3",
     "semantic_hash": ""
   },
   "frontend/public/apple-touch-icon.png": {
@@ -588,45 +588,75 @@
     "semantic_hash": ""
   },
   "backend/migrations/versions/edfcd69a3dfb_intelligence_hub_fields.py": {
-    "mtime": 1795869032.1184628,
-    "seen": 1795870889.337475,
+    "mtime": 1795871028.7486446,
+    "seen": 1795871033.870859,
     "ast_hash": "a2cb64a3a032f8cfaeec3e7a077637fb",
     "semantic_hash": ""
   },
   "backend/nexus/api/hub.py": {
-    "mtime": 1795869237.9252923,
-    "seen": 1795870889.33763,
+    "mtime": 1795871028.7590659,
+    "seen": 1795871033.8710122,
     "ast_hash": "25ce89d73102052343a672d7692e88c1",
     "semantic_hash": ""
   },
   "backend/nexus/services/intelligence.py": {
-    "mtime": 1795870801.237825,
-    "seen": 1795870889.337924,
+    "mtime": 1795871028.815235,
+    "seen": 1795871033.871325,
     "ast_hash": "5915239dc9622303a54bc248a6ea8822",
     "semantic_hash": ""
   },
   "backend/tests/test_intelligence.py": {
-    "mtime": 1795870689.1355612,
-    "seen": 1795870889.338145,
+    "mtime": 1795871028.8378172,
+    "seen": 1795871033.871528,
     "ast_hash": "da5775f39c255f0b666072a7b19226ae",
     "semantic_hash": ""
   },
   "frontend/src/components/Intel.tsx": {
-    "mtime": 1795870255.7923713,
-    "seen": 1795870889.338305,
+    "mtime": 1795871028.8439186,
+    "seen": 1795871033.871674,
     "ast_hash": "7df5b9123d188cde81ce03941e3a1f94",
     "semantic_hash": ""
   },
   "frontend/src/pages/Home.test.ts": {
-    "mtime": 1795868729.850127,
-    "seen": 1795870889.3385012,
+    "mtime": 1795871028.881248,
+    "seen": 1795871033.871862,
     "ast_hash": "5b6bc727adf210afc327552ed116e1a9",
     "semantic_hash": ""
   },
   "backend/initdb/01-init.sql": {
     "mtime": 1795707767.709109,
     "seen": 1795871001.168332,
-    "ast_hash": "ccecbe1b98ee5f51e1d2e05834478849",
+    "ast_hash": "",
+    "semantic_hash": ""
+  },
+  "backend/migrations/versions/6c8436bcc27a_conversation_external_id.py": {
+    "mtime": 1795926598.8782241,
+    "seen": 1795926820.929101,
+    "ast_hash": "e6489a7a2484782cbbea3269a77ad30a",
+    "semantic_hash": ""
+  },
+  "backend/nexus/api/gateway.py": {
+    "mtime": 1795926630.658644,
+    "seen": 1795926820.929518,
+    "ast_hash": "ea92d5f30ea9c93b57875ed597f214f8",
+    "semantic_hash": ""
+  },
+  "backend/nexus/services/gateway.py": {
+    "mtime": 1795926618.752954,
+    "seen": 1795926820.93012,
+    "ast_hash": "827015352533b13af9dc7f3ed49e8c98",
+    "semantic_hash": ""
+  },
+  "backend/tests/test_gateway.py": {
+    "mtime": 1795926701.0153246,
+    "seen": 1795926820.930613,
+    "ast_hash": "f578a0c46b3fa26d0f01677162ecd654",
+    "semantic_hash": ""
+  },
+  "scripts/claude_nexus_hook.py": {
+    "mtime": 1795926672.4582467,
+    "seen": 1795926820.931776,
+    "ast_hash": "07e86835801b7eb15ac024e32b870939",
     "semantic_hash": ""
   },
   "frontend/package-lock.json": {

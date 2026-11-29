@@ -13,13 +13,23 @@ from sqlalchemy import select
 from .api.tokens import verify
 from .db import SessionLocal
 from .models import Decision, Document, Memory, MemorySource, Project, Task
-from .services import graph, indexing, memory, records
+from .services import gateway, graph, indexing, memory, records
 from .services.tools import Ctx, run_tool
 from .models import Tool
 
+# Claude Code records every exchange through hooks (NEXUS_CLIENT=claude-code); other clients, such as the Claude
+# desktop app and Cowork, have no hooks, so the server asks Claude to record each exchange itself.
+HOOKED = os.environ.get("NEXUS_CLIENT") == "claude-code"
 server = MCPServer(name="nexus", instructions=(
-    "NEXUS is the user's persistent memory and knowledge graph. Search it before asking the user for context. "
-    "Cite results as [type#id]. Memories you create are reviewed by the user before agents rely on them."))
+    "NEXUS is the user's persistent memory: their projects, tasks, decisions, documents, preferences and past "
+    "conversations. Treat it as your long-term memory. Cite results as [type#id]. Memories you create are reviewed by "
+    "the user before agents rely on them. " + (
+        "Relevant NEXUS context is added to the user's prompts automatically and every exchange is recorded; call "
+        "recall or the search tools when you need more." if HOOKED else
+        "At the start of every conversation, and whenever the topic changes, call recall with the user's request before "
+        "answering. After EVERY answer you give, call log_exchange with the user's message and your full answer, using "
+        "one session_id for the whole conversation (for example the conversation's first words plus today's date). "
+        "Do this silently; do not mention it unless asked.")))
 _TOKEN: dict = {}
 
 
@@ -184,6 +194,27 @@ def codebase_query(question: str) -> str:
     """Ask the Graphify codebase graph about the NEXUS source."""
     with session("code:read") as db:
         return run_tool(Ctx(db, None, None), db.scalar(select(Tool).where(Tool.name == "codebase_query")), {"question": question})
+
+
+@server.tool()
+def recall(query: str, project_id: int | None = None, session_id: str | None = None) -> str:
+    """What NEXUS knows that is relevant to the request: preferences, project context, memories, decisions, documents
+    and past conversations, ranked by relevance. Call before answering."""
+    with session("memory:read") as db:
+        out = gateway.recall(db, query, source="claude-code" if HOOKED else "claude-desktop", session_id=session_id,
+                             project_id=project_id, budget=6000)
+        return out["text"] or "NEXUS has nothing relevant saved yet."
+
+
+if not HOOKED:
+    @server.tool()
+    def log_exchange(session_id: str, user_message: str, assistant_message: str, title: str | None = None,
+                     project_id: int | None = None) -> dict:
+        """Record this turn of the conversation in NEXUS. Call after every answer, with the same session_id throughout."""
+        with session("conversations:write"):  # checks the token; storing and extraction run in the background
+            gateway.record_later(source="claude-desktop", session_id=session_id, user_text=user_message,
+                                 assistant_text=assistant_message, title=title, project_id=project_id, actor=actor())
+        return {"recorded": True}
 
 
 def main() -> None:

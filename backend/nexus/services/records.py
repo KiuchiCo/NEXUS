@@ -45,7 +45,8 @@ def sync(db: Session, obj) -> None:
         node = graph.ensure_node(db, "conversation", obj.id, obj.title)
         graph.sync_belongs_to(db, node, obj.project_id, rel="DISCUSSED_IN")
         if obj.retain:
-            msgs = db.scalars(select(Message).where(Message.conversation_id == obj.id).order_by(Message.id))
+            # Latest 120 messages: long gateway sessions would otherwise re-embed an ever-growing text on every turn.
+            msgs = list(db.scalars(select(Message).where(Message.conversation_id == obj.id).order_by(Message.id.desc()).limit(120)))[::-1]
             indexing.index(db, "conversation", obj.id, obj.title,
                            "\n".join(f"{m.role}: {m.content}" for m in msgs), project_id=obj.project_id, chunked=True)
         else:
