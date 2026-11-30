@@ -67,13 +67,23 @@ Every user-facing record goes through `records.sync()`: it upserts a graph node,
 - **Consolidation:** duplicates, conflicts (same subject, different content), outdated and unconfirmed memories.
   Merge archives one copy with a `SUPERSEDES` edge; conflicts are flagged `needs_review` with `CONFLICTS_WITH`.
   Nothing is deleted automatically.
+- **Project prefixes:** record titles start with their project: `AVEN. | …`, `VANTIQ | …`, `NEXUS | …`. A
+  `before_flush` hook in `services/naming.py` enforces it for memories, tasks, decisions, documents and conversations on
+  every write path. The project comes from the record's `project_id` (the project's name or description names AVEN.,
+  VANTIQ or NEXUS), else a prefix already in the title (legacy forms such as `AVEN: ` are normalised), else the prefix
+  the title had before an edit, else the record's words. Preferences and instructions are not inferred from words.
+  Neutral records (no signal) and ambiguous ones (signals for more than one project) keep the title as written. When the
+  project is inferred and has exactly one NEXUS project, `project_id` is set too.
 
 ## Retrieval and context assembly
 
 `indexing.search()` combines pgvector cosine (top candidates above `min_similarity`, kept only within
 `similarity_window` of the best non-conversation match), Postgres full-text (`websearch_to_tsquery`, `ts_rank_cd`),
 recency decay, memory importance and pins. Conversations are down-weighted. Results are one hit per record,
-using its best chunk.
+using its best chunk. With `prefer_project_id` (passed by `context.assemble()` and so by the Claude gateway's recall)
+the requested project's records score ×1.2 and other projects' ×0.5, judged by title prefix, else `project_id`;
+`project_family` (the MCP `search_memory` / `search_documents` `project` argument) keeps only that project's records
+plus neutral ones.
 
 `context.assemble()` (before every run) collects standing preferences and instructions, ranked hits filtered by
 the agent's permissions, project scope and memory layers, the active project's objectives, open tasks and
@@ -174,6 +184,18 @@ not a browser session; exchanges are queued so the hook returns immediately. Cla
 endpoints; the desktop app uses the MCP tools `recall` and `log_exchange` (registered only when `NEXUS_CLIENT` is not
 `claude-code`, so hooked clients cannot double-record).
 
+## Session import
+
+`services/session_import.py` brings structured knowledge from an AI session (e.g. a Claude Code transcript in
+`~/.claude/projects/<folder>/<session>.jsonl`) into NEXUS. The caller extracts items (`memory`, `decision`, `task`,
+`document`, `project`, `link`); `plan()` reconciles each against existing records (memories by meaning, decisions and
+tasks by title or id, documents by key, projects by name) and `apply()` creates, reinforces or updates them, then links
+them. Every record carries its source (platform, session id, date, transcript path); an `import.completed` activity entry
+keeps the history. Session text is stored redacted and never interpreted; memories and new tasks arrive `proposed`;
+decisions are never overwritten (previous values go to `history`). Events logged during an import are tagged
+`bulk_import` and do not trigger automations. Entry points: `POST /api/gateway/import` (access token with
+`memory:write` and `tasks:write`; `dry_run` previews) and the MCP tool `import_session_knowledge`.
+
 ## Mobile access and cross-device use
 
 One NEXUS instance serves every device; the phone is another client of the same API (see docs/MOBILE.md).
@@ -227,7 +249,7 @@ about an hour; a full OAuth client flow is not implemented.
 
 ## Testing
 
-- Backend: 86 pytest tests against a real Postgres/pgvector database (`nexus_test`), with the real Alembic
+- Backend: 91 pytest tests against a real Postgres/pgvector database (`nexus_test`), with the real Alembic
   migration, deterministic hash embeddings and a scripted fake LLM. They cover auth, security helpers, memory
   CRUD/versions/provenance/redaction, hybrid search, dedupe and reinforcement, extraction, consolidation,
   bulk actions, linking, graph and path queries, projects and tasks, agent tool loop, permissions, approvals,

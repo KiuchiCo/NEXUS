@@ -61,8 +61,11 @@ def _recency(ts: datetime | None) -> float:
 
 def search(db: Session, query: str, *, types: list[str] | None = None, project_id: int | None = None,
            limit: int | None = None, exclude_privacy: list[str] | None = None,
-           include_inactive_memories: bool = False, exclude_refs: list[tuple[str, int]] | None = None) -> list[dict]:
-    """Hybrid search returning one hit per record with its best-matching chunk."""
+           include_inactive_memories: bool = False, exclude_refs: list[tuple[str, int]] | None = None,
+           prefer_project_id: int | None = None, project_family: str | None = None) -> list[dict]:
+    """Hybrid search returning one hit per record with its best-matching chunk. prefer_project_id ranks that project's
+    records (by project prefix or project_id) above other projects'; project_family ("AVEN.", "VANTIQ", "NEXUS")
+    keeps only that project's records plus neutral ones."""
     cfg = settings_svc.get(db, "retrieval")
     limit = limit or cfg["limit"]
     pool = max(limit * 5, 40)
@@ -126,7 +129,12 @@ def search(db: Session, query: str, *, types: list[str] | None = None, project_i
                          "chunk": r.chunk, "project_id": r.project_id, "privacy": r.privacy, "score": round(score, 4),
                          "similarity": round(s.get("sim", 0), 4), "fts": round(s.get("fts", 0), 4),
                          "match": "+".join(k for k in ("sim", "fts") if k in s)}
-    return sorted(best.values(), key=lambda h: h["score"], reverse=True)[:limit]
+    hits = sorted(best.values(), key=lambda h: h["score"], reverse=True)
+    if prefer_project_id or project_family:
+        from . import naming
+        families = naming.project_families(db)
+        hits = naming.prefer(hits, project_family or families.get(prefer_project_id), families, only=bool(project_family))
+    return hits[:limit]
 
 
 def similar_pairs(db: Session, ref_type: str, threshold: float, limit: int = 50) -> list[tuple[int, int, float]]:

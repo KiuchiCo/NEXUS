@@ -456,3 +456,6 @@ class PushSubscription(Base):
     failures: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     last_ok_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = created()
+
+
+from .services import naming as _naming  # noqa: E402,F401  registers the title-prefix hook on every Session

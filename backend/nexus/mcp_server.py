@@ -13,7 +13,7 @@ from sqlalchemy import select
 from .api.tokens import verify
 from .db import SessionLocal
 from .models import Decision, Document, Memory, MemorySource, Project, Task
-from .services import gateway, graph, indexing, memory, records
+from .services import gateway, graph, indexing, memory, naming, records
 from .services.tools import Ctx, run_tool
 from .models import Tool
 
@@ -50,10 +50,12 @@ def actor() -> str:
 
 
 @server.tool()
-def search_memory(query: str, limit: int = 8) -> list[dict]:
-    """Semantic + keyword search over active memories."""
+def search_memory(query: str, limit: int = 8, project: str | None = None) -> list[dict]:
+    """Semantic + keyword search over active memories. project ("AVEN.", "VANTIQ" or "NEXUS") keeps only that
+    project's memories plus project-neutral ones."""
     with session("memory:read") as db:
-        return indexing.search(db, query, types=["memory"], limit=min(limit, 25), exclude_privacy=["sensitive"])
+        return indexing.search(db, query, types=["memory"], limit=min(limit, 25), exclude_privacy=["sensitive"],
+                               project_family=naming.family_named(project))
 
 
 @server.tool()
@@ -173,10 +175,11 @@ def update_task(task_id: int, status: str | None = None, progress: int | None = 
 
 
 @server.tool()
-def search_documents(query: str, limit: int = 8) -> list[dict]:
-    """Semantic search over document chunks."""
+def search_documents(query: str, limit: int = 8, project: str | None = None) -> list[dict]:
+    """Semantic search over document chunks. project ("AVEN.", "VANTIQ" or "NEXUS") filters as in search_memory."""
     with session("documents:read") as db:
-        return indexing.search(db, query, types=["document"], limit=min(limit, 25), exclude_privacy=["sensitive"])
+        return indexing.search(db, query, types=["document"], limit=min(limit, 25), exclude_privacy=["sensitive"],
+                               project_family=naming.family_named(project))
 
 
 @server.tool()
@@ -215,6 +218,22 @@ if not HOOKED:
             gateway.record_later(source="claude-desktop", session_id=session_id, user_text=user_message,
                                  assistant_text=assistant_message, title=title, project_id=project_id, actor=actor())
         return {"recorded": True}
+
+
+@server.tool()
+def import_session_knowledge(payload_json: str, dry_run: bool = True) -> dict:
+    """Import structured knowledge from this AI session into NEXUS without duplicates. payload_json is
+    {"source": {"platform", "session_id", "date"}, "project": "<name>", "items": [...]} where each item has a "type"
+    (memory | decision | task | document | project | link). Call with dry_run=true first to see what already exists."""
+    import json
+    from .services import session_import
+    with session("memory:write") as db:
+        payload = json.loads(payload_json)
+        if dry_run:
+            return {"dry_run": True, "steps": session_import.plan(db, payload)}
+        out = session_import.apply(db, payload, actor=f"agent:{actor()}")
+        db.commit()
+        return {"dry_run": False, **out}
 
 
 def main() -> None:

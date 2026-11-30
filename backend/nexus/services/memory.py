@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from .. import events
 from ..models import Memory, MemorySource, MemoryVersion
 from ..security import redact
-from . import embeddings, graph, indexing, records, settings_svc
+from . import embeddings, graph, indexing, naming, records, settings_svc
 
 TYPES = ["preference", "context", "knowledge", "project", "goal", "decision", "fact", "task", "relationship",
          "document", "event", "conversation", "observation", "research", "lesson", "workflow", "instruction"]
@@ -81,7 +81,8 @@ def create(db: Session, data: dict, *, actor: str = "user", sources: list[dict] 
 
 def update(db: Session, m: Memory, data: dict, *, actor: str = "user") -> Memory:
     data = {k: v for k, v in data.items() if k in EDITABLE}
-    if ("title" in data and data["title"] != m.title) or ("content" in data and data["content"] != m.content):
+    # A title that differs only by its project prefix is the same title (the write hook re-adds the prefix).
+    if ("title" in data and naming.bare(data["title"]) != naming.bare(m.title)) or ("content" in data and data["content"] != m.content):
         db.add(MemoryVersion(memory_id=m.id, title=m.title, content=m.content, changed_by=actor))
     for k, v in data.items():
         setattr(m, k, redact(v) if k in ("title", "content") else v)

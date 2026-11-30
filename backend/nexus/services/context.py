@@ -42,7 +42,8 @@ def assemble(db: Session, request: str, *, agent: Agent | None = None, project_i
         pkg["preferences"] = [{"id": m.id, "title": m.title, "content": m.content} for m in prefs]
 
     skip = [("conversation", conversation_id)] if conversation_id else None
-    hits = indexing.search(db, request, types=types, limit=cfg["limit"] * 2, exclude_privacy=exclude, exclude_refs=skip) if types else []
+    hits = indexing.search(db, request, types=types, limit=cfg["limit"] * 2, exclude_privacy=exclude, exclude_refs=skip,
+                           prefer_project_id=project_id) if types else []
     doc_ids = [h["ref_id"] for h in hits if h["ref_type"] == "document"]
     docs = {d.id: d for d in db.scalars(select(Document).where(Document.id.in_(doc_ids)))} if doc_ids else {}
     layers = set(agent.memory_layers) if agent and agent.memory_layers else None
