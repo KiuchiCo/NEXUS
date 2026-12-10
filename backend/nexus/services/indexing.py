@@ -64,7 +64,7 @@ def search(db: Session, query: str, *, types: list[str] | None = None, project_i
            include_inactive_memories: bool = False, exclude_refs: list[tuple[str, int]] | None = None,
            prefer_project_id: int | None = None, project_family: str | None = None) -> list[dict]:
     """Hybrid search returning one hit per record with its best-matching chunk. prefer_project_id ranks that project's
-    records (by project prefix or project_id) above other projects'; project_family ("AVEN.", "VANTIQ", "NEXUS")
+    records (by project prefix or project_id) above other projects'; project_family (a project prefix)
     keeps only that project's records plus neutral ones."""
     cfg = settings_svc.get(db, "retrieval")
     limit = limit or cfg["limit"]
@@ -132,7 +132,7 @@ def search(db: Session, query: str, *, types: list[str] | None = None, project_i
     hits = sorted(best.values(), key=lambda h: h["score"], reverse=True)
     if prefer_project_id or project_family:
         from . import naming
-        families = naming.project_families(db)
+        families = naming.policies(db)
         hits = naming.prefer(hits, project_family or families.get(prefer_project_id), families, only=bool(project_family))
     return hits[:limit]
 

@@ -125,12 +125,13 @@ claude mcp add nexus --env NEXUS_MCP_TOKEN=nxs_… --env PYTHONPATH=/path/to/NEX
 
 Tools: `search_memory`, `get_memory`, `create_memory`, `update_memory`, `search_graph`, `graph_relationships`,
 `project_context`, `list_decisions`, `list_tasks`, `create_task`, `update_task`, `search_documents`,
-`get_document`, `codebase_query`, `recall`, and `log_exchange` (clients without hooks). Every call checks the token's scopes; writes are attributed and queued for review.
+`get_document`, `codebase_query`, `recall`, `log_exchange` (clients without hooks) and `import_session_knowledge`
+(reconcile a whole session's knowledge into NEXUS without duplicates; preview first). Every call checks the token's scopes; writes are attributed and queued for review.
 
 ## Tests
 
 ```bash
-cd backend && uv run pytest          # 86 tests against the real Postgres/pgvector test database (nexus_test)
+cd backend && uv run pytest          # 91 tests against the real Postgres/pgvector test database (nexus_test)
 ```
 
 ```bash

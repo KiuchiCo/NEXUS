@@ -67,13 +67,26 @@ Every user-facing record goes through `records.sync()`: it upserts a graph node,
 - **Consolidation:** duplicates, conflicts (same subject, different content), outdated and unconfirmed memories.
   Merge archives one copy with a `SUPERSEDES` edge; conflicts are flagged `needs_review` with `CONFLICTS_WITH`.
   Nothing is deleted automatically.
-- **Project prefixes:** record titles start with their project: `AVEN. | …`, `VANTIQ | …`, `NEXUS | …`. A
-  `before_flush` hook in `services/naming.py` enforces it for memories, tasks, decisions, documents and conversations on
-  every write path. The project comes from the record's `project_id` (the project's name or description names AVEN.,
-  VANTIQ or NEXUS), else a prefix already in the title (legacy forms such as `AVEN: ` are normalised), else the prefix
-  the title had before an edit, else the record's words. Preferences and instructions are not inferred from words.
-  Neutral records (no signal) and ambiguous ones (signals for more than one project) keep the title as written. When the
-  project is inferred and has exactly one NEXUS project, `project_id` is set too.
+- **Project naming policy:** each project owns its title prefix (`projects.naming_prefix`; empty = no prefix) and
+  keeps the ones it retired (`retired_prefixes`). A `before_flush` hook in `services/naming.py` enforces it for
+  memories, tasks, decisions, documents and conversations on every write path (API, MCP, gateway, session import,
+  workflows). A record with a `project_id` gets exactly that project's prefix; any other leading prefix (another
+  project's, a retired one, a legacy form such as `AVEN: `, or a stack like `AVEN. | SYNTH | x`) is removed. A record
+  with no project whose title starts with one project's prefix is filed under it. Nothing is inferred from words or
+  descriptions and no project name is hardcoded. Callers see the result: the response carries the stored title, MCP
+  `create_memory` adds `title_corrected`, `POST /api/projects/naming/check` previews a title (issues: stacked,
+  duplicate, cross-project, format, empty), and each contamination fix is a `naming.corrected` event (and the graph
+  node and search index are resynced). Prefixes are validated on save (no `|`, brackets or trailing colon, 60
+  characters, unique across active and retired prefixes).
+  **Changing a prefix** (`PATCH /api/projects/{id}`) never rewrites records: the old prefix is retired (so it is still
+  stripped, never stacked) and the response says how many titles are stale. `GET /api/projects/{id}/naming` previews
+  them; `POST …/naming/repair` with `approve: true` and an explicit record list retitles only those, keeps the previous
+  title (memory version or `history`), logs `naming.repaired`, resyncs graph and search and reads each title back.
+  Every record returned by REST carries `naming` {corrected, original_title, corrected_title, project_id, reason,
+  reasons}; MCP `create_memory`/`update_memory` and session-import steps return the same object, and import previews
+  add `naming_preview`. `GET …/naming` also lists `graph_stale` (graph label or search title differing from the record)
+  and `POST …/naming/resync` (approve=true, explicit records) refreshes only those; nodes and records are never deleted.
+  The repair endpoints need the owner's session (API tokens get 401) and act only on records of the project in the URL.
 
 ## Retrieval and context assembly
 

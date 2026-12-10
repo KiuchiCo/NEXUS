@@ -187,6 +187,8 @@ def resume_after_approval(db: Session, ap: Approval) -> None:
 # ---------- event + schedule triggers ----------
 
 def _event_worker(ev: dict) -> None:
+    if ev.get("bulk_import"):  # a bulk import is not a live action: re-running automations for each record would spam
+        return
     with SessionLocal() as db:
         for wf in db.scalars(select(Workflow).where(Workflow.enabled)):
             pattern = (wf.trigger or {}).get("event", "")

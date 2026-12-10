@@ -59,3 +59,25 @@ def exchange(body: ExchangeIn, t: ApiToken = Depends(token("conversations:write"
                          assistant_text=body.assistant_message, title=body.title, cwd=body.cwd, project_id=body.project_id,
                          actor=f"external:{t.name}", turn_id=body.turn_id)
     return {"queued": True}
+
+
+class ImportIn(BaseModel):
+    """Structured knowledge from an AI session. See services/session_import.py for the item shapes."""
+    source: dict = Field(default_factory=dict)  # platform, session_id, path, date
+    project: str | None = Field(None, max_length=200)
+    items: list[dict] = Field(min_length=1, max_length=400)
+    dry_run: bool = True  # preview by default; nothing is written until dry_run is false
+
+
+@r.post("/import")
+def session_import(body: ImportIn, db: Session = Depends(get_db), t: ApiToken = Depends(token("memory:write"))):
+    """Reconcile and import a session's knowledge: preview (dry_run) or apply. Needs memory:write and tasks:write."""
+    from ..services import session_import as svc
+    if "tasks:write" not in t.scopes:
+        raise HTTPException(403, "This token lacks the 'tasks:write' scope")
+    payload = body.model_dump()
+    if body.dry_run:
+        return {"dry_run": True, "steps": svc.plan(db, payload)}
+    out = svc.apply(db, payload, actor=f"agent:{t.name}")  # agent-style actor: memories land as 'proposed' for review
+    db.commit()
+    return {"dry_run": False, **out}

@@ -114,6 +114,9 @@ class Project(Base):
     objectives: Mapped[list] = mapped_column(J, default=list)
     milestones: Mapped[list] = mapped_column(J, default=list)  # [{title, due, done}]
     notes: Mapped[str] = mapped_column(Text, default="")
+    naming_prefix: Mapped[str | None] = mapped_column(String(60))  # titles of this project's records start "<prefix> | "
+    color: Mapped[str | None] = mapped_column(String(7))  # "#rrggbb", assigned on creation (services/colors.py)
+    retired_prefixes: Mapped[list] = mapped_column(J, default=list, server_default="[]")  # earlier prefixes: still stripped from titles
     created_at: Mapped[datetime] = created()
     updated_at: Mapped[datetime] = updated()
 
@@ -458,4 +461,4 @@ class PushSubscription(Base):
     created_at: Mapped[datetime] = created()
 
 
-from .services import naming as _naming  # noqa: E402,F401  registers the title-prefix hook on every Session
+from .services import colors as _colors, naming as _naming  # noqa: E402,F401  register the title-prefix and colour hooks on every Session

@@ -82,7 +82,7 @@ def create(db: Session, data: dict, *, actor: str = "user", sources: list[dict] 
 def update(db: Session, m: Memory, data: dict, *, actor: str = "user") -> Memory:
     data = {k: v for k, v in data.items() if k in EDITABLE}
     # A title that differs only by its project prefix is the same title (the write hook re-adds the prefix).
-    if ("title" in data and naming.bare(data["title"]) != naming.bare(m.title)) or ("content" in data and data["content"] != m.content):
+    if ("title" in data and naming.bare(data["title"], db) != naming.bare(m.title)) or ("content" in data and data["content"] != m.content):
         db.add(MemoryVersion(memory_id=m.id, title=m.title, content=m.content, changed_by=actor))
     for k, v in data.items():
         setattr(m, k, redact(v) if k in ("title", "content") else v)

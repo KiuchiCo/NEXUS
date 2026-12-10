@@ -5,6 +5,7 @@ import { Activity as ActivityIcon, ArrowRight, ArrowUpRight, Bot, Brain, Check, 
   Infinity as InfinityIcon, Layers, Loader2, Maximize, Minus, MoreHorizontal, Network, Plus, Search, Shield, Sparkles, Workflow, X } from 'lucide-react'
 import { api } from '../lib/api'
 import { ago, hrefFor, md } from '../lib/format'
+import { ownerColors, rgba } from '../lib/projectColor'
 import { Badge, Button, cx, ErrorState, Skeleton, useToast } from '../components/ui'
 import { NewMenu } from '../components/Shell'
 import { ActionCentre } from '../components/Intel'
@@ -45,12 +46,10 @@ export default function Home() {
         <ReviewQueue review={d?.review} />
         <ActionCentre title="Needs attention" limit={5} empty={false} exclude={['approval', 'memories:', 'tasks:proposed']} />
 
-        <section className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_460px]">
-          {c && !c.memories && !c.projects && !c.documents && !c.decisions ? <StartHere /> : <GraphPreview />}
-          <div className="flex flex-col gap-6">
-            <ActiveAgents agents={d?.agents} />
-            <SystemStatus s={status.data} />
-          </div>
+        {c && !c.memories && !c.projects && !c.documents && !c.decisions ? <StartHere /> : <GraphPreview />}
+        <section className="grid gap-6 lg:grid-cols-2">
+          <ActiveAgents agents={d?.agents} />
+          <SystemStatus s={status.data} />
         </section>
 
         <section className="grid gap-6 xl:grid-cols-[minmax(0,0.78fr)_minmax(0,1fr)]">
@@ -76,14 +75,12 @@ function Metric({ icon: Icon, value, label, delta, invert, to }: { icon: typeof 
   const up = (delta ?? 0) > 0
   return (
     <Link to={to} className="panel group block px-4 py-4 transition-all hover:-translate-y-0.5 hover:border-[#a78bfa]/40">
-      <Icon className="size-6 text-[#a78bfa]" strokeWidth={1.6} />
-      <div className="mt-3 flex items-end justify-between gap-2">
-        <div>
-          <div className="text-[24px] font-semibold leading-none tabular-nums">{value === undefined ? '–' : value.toLocaleString()}</div>
-          <div className="mt-1.5 whitespace-nowrap text-[13px] text-ink-2">{label}</div>
-        </div>
-        {!!delta && <span className={cx('mb-0.5 text-[11.5px] font-medium tabular-nums', up !== !!invert ? 'text-ok' : 'text-bad')} title="Change in the last 7 days">{up ? '↑ +' : '↓ '}{delta}</span>}
+      <div className="flex items-start justify-between gap-2">
+        <Icon className="size-6 text-[#a78bfa]" strokeWidth={1.6} />
+        {!!delta && <span className={cx('whitespace-nowrap text-[11.5px] font-medium tabular-nums', up !== !!invert ? 'text-ok' : 'text-bad')} title="Change in the last 7 days">{up ? '↑ +' : '↓ '}{delta}</span>}
       </div>
+      <div className="mt-3 text-[24px] font-semibold leading-none tabular-nums">{value === undefined ? '–' : value.toLocaleString()}</div>
+      <div className="mt-1.5 truncate text-[13px] text-ink-2">{label}</div>
     </Link>
   )
 }
@@ -169,7 +166,18 @@ function seeded(seed: number) {
   return () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
 }
 
+/** What the home graph draws: your knowledge only (topics live on the full graph page). Loose items are left out,
+ *  but every project is always shown, even one with nothing linked to it yet. */
+export function previewGraph(g: { nodes: any[]; edges: any[] }) {
+  const all = g.nodes.filter(n => CATEGORY[n.kind])
+  const ids = new Set(all.map(n => n.id))
+  const edges = g.edges.filter(e => ids.has(e.source) && ids.has(e.target))
+  const linked = new Set(edges.flatMap(e => [e.source, e.target]))
+  return { nodes: all.filter(n => n.kind === 'project' || linked.has(n.id)), edges }
+}
+
 export function buildScene(nodes: any[], edges: any[]) {
+  const tint = ownerColors(nodes, edges)
   const nb = new Map<number, number[]>()
   edges.forEach(e => { nb.set(e.source, [...(nb.get(e.source) ?? []), e.target]); nb.set(e.target, [...(nb.get(e.target) ?? []), e.source]) })
   const projects = nodes.filter(n => n.kind === 'project')
@@ -183,14 +191,14 @@ export function buildScene(nodes: any[], edges: any[]) {
     return direct.length ? direct : [...new Set((nb.get(id) ?? []).flatMap(x => (nb.get(x) ?? []).filter(y => centre.has(y))))]
   }
   const pts: Pt[] = [], at = new Map<number, Pt>()
-  projects.forEach(p => { const [x, y, z] = centre.get(p.id)!; const q = { x, y, z, color: CATEGORY.project.color, a: 1, node: p, core: true }; pts.push(q); at.set(p.id, q) })
+  projects.forEach(p => { const [x, y, z] = centre.get(p.id)!; const q = { x, y, z, color: tint.get(p.id) ?? CATEGORY.project.color, a: 1, node: p, core: true }; pts.push(q); at.set(p.id, q) })
   nodes.forEach(n => {
     if (n.kind === 'project') return
     const r = seeded(n.id), g = () => Math.sqrt(-2 * Math.log(r() + 1e-9)) * Math.cos(2 * Math.PI * r())
     const cs = owners(n.id).map(o => centre.get(o)!)
     const base = cs.length ? [0, 1, 2].map(i => cs.reduce((s, c) => s + c[i], 0) / cs.length) : [0, 0, 0]
     const spread = cs.length === 1 ? 0.17 : cs.length ? 0.07 : 0.3  // shared items sit between their projects
-    const q: Pt = { x: base[0] + g() * spread, y: base[1] + g() * spread, z: base[2] + g() * spread, color: CATEGORY[n.kind]?.color ?? '#c084fc', a: 1, node: n }
+    const q: Pt = { x: base[0] + g() * spread, y: base[1] + g() * spread, z: base[2] + g() * spread, color: tint.get(n.id) ?? CATEGORY[n.kind]?.color ?? '#c084fc', a: 1, node: n }
     pts.push(q); at.set(n.id, q)
     for (let k = 0; k < 18; k++) pts.push({ x: q.x + g() * 0.055, y: q.y + g() * 0.055, z: q.z + g() * 0.055, color: q.color, a: 0.4 })  // dust that makes the cloud
   })
@@ -199,7 +207,7 @@ export function buildScene(nodes: any[], edges: any[]) {
 }
 
 function GraphPreview() {
-  const g = useQuery({ queryKey: ['graph', 'overview', 'home'], queryFn: () => api.get('/graph', { limit: 260 }) })
+  const g = useQuery({ queryKey: ['graph', 'overview', 'home'], queryFn: () => api.get('/graph', { limit: 260, kinds: 'project,memory,task,decision,document' }) })
   const canvas = useRef<HTMLCanvasElement>(null)
   const view = useRef({ yaw: 0.6, pitch: 0.35, zoom: 1, drag: null as null | { x: number; y: number; moved: number } })
   const hits = useRef<{ x: number; y: number; node: any }[]>([])
@@ -209,12 +217,7 @@ function GraphPreview() {
 
   const data = useMemo(() => {
     if (!g.data) return null
-    // Your knowledge only; topics are left to the full graph, where they can be filtered.
-    const all = g.data.nodes.filter((n: any) => CATEGORY[n.kind])
-    const ids = new Set(all.map((n: any) => n.id))
-    const edges = g.data.edges.filter((e: any) => ids.has(e.source) && ids.has(e.target))
-    const linked = new Set(edges.flatMap((e: any) => [e.source, e.target]))
-    const nodes = all.filter((n: any) => linked.has(n.id))  // unconnected dots add nothing here
+    const { nodes, edges } = previewGraph(g.data)
     const kinds = Object.keys(CATEGORY).filter(k => nodes.some((n: any) => n.kind === k))
     return { nodes, kinds, edges, scene: buildScene(nodes, edges) }
   }, [g.data])
@@ -244,7 +247,7 @@ function GraphPreview() {
       ctx.globalCompositeOperation = 'lighter'
       for (const [a, b] of data.scene.links) {
         const A = project(a), B = project(b)
-        ctx.globalAlpha = 0.07 + 0.06 * Math.min(A.k, B.k); ctx.strokeStyle = '#c4b5fd'; line(A, B)
+        ctx.globalAlpha = 0.09 + 0.07 * Math.min(A.k, B.k); ctx.strokeStyle = (a.core ? a.color : b.color); line(A, B)
       }
       const drawn = data.scene.pts.map(p => ({ p, ...project(p) })).sort((a, b) => b.z - a.z)
       const hit: typeof hits.current = []
@@ -253,9 +256,9 @@ function GraphPreview() {
         ctx.fillStyle = q.p.color
         if (q.p.core) {
           const r = 30 * q.k, grad = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, r)
-          grad.addColorStop(0, 'rgba(34,211,238,0.55)'); grad.addColorStop(1, 'rgba(34,211,238,0)')
+          grad.addColorStop(0, rgba(q.p.color, 0.55)); grad.addColorStop(1, rgba(q.p.color, 0))
           ctx.globalAlpha = depth; ctx.fillStyle = grad; ctx.beginPath(); ctx.arc(q.x, q.y, r, 0, 7); ctx.fill()
-          ctx.fillStyle = '#a5f3fc'; ctx.beginPath(); ctx.arc(q.x, q.y, 6 * q.k, 0, 7); ctx.fill()
+          ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(q.x, q.y, 6 * q.k, 0, 7); ctx.fill()
           hit.push({ x: q.x, y: q.y, node: q.p.node })
         } else if (q.p.node) {
           ctx.globalAlpha = 0.12 * depth; ctx.beginPath(); ctx.arc(q.x, q.y, 6 * q.k, 0, 7); ctx.fill()
@@ -305,15 +308,18 @@ function GraphPreview() {
   }
   const zoom = (f: number) => { view.current.zoom = Math.max(0.5, Math.min(3, view.current.zoom * f)) }
   return (
-    <div className="panel relative flex min-h-[520px] flex-col overflow-hidden">
+    <div className="panel relative flex min-h-[520px] flex-col overflow-hidden lg:min-h-[680px]">
       <div className="relative z-20 flex flex-wrap items-start justify-between gap-3 px-5 pt-5 md:px-6">
         <div className="flex min-w-[15rem] flex-1 items-start gap-3">
           <Network className="mt-0.5 size-6 shrink-0 text-ink-2" strokeWidth={1.6} />
           <div><h2 className="text-[17px] font-semibold">Knowledge Graph</h2><p className="text-[13px] text-muted">How your projects, notes, tasks and decisions connect. Drag to turn it, click a dot to open it.</p>
             {data && <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
-              {data.kinds.map(k => { const C = CATEGORY[k]; return (
-                <Link key={k} to={`/graph?kinds=${k}`} className="inline-flex items-center gap-1.5 whitespace-nowrap text-[12px] text-ink-2 hover:text-ink">
-                  <span className="size-2 rounded-full" style={{ background: C.color, boxShadow: `0 0 6px ${C.color}` }} />{C.label} <span className="text-muted">{data.nodes.filter((n: any) => n.kind === k).length}</span></Link>) })}
+              {data.nodes.filter((n: any) => n.kind === 'project').map((p: any) => (
+                <Link key={p.id} to={`/projects/${p.ref_id}`} className="inline-flex max-w-[190px] items-center gap-1.5 text-[12px] text-ink-2 hover:text-ink" title={p.label}>
+                  <span className="size-2 shrink-0 rounded-full" style={{ background: p.props?.color ?? CATEGORY.project.color, boxShadow: `0 0 6px ${p.props?.color ?? CATEGORY.project.color}` }} /><span className="truncate">{p.label}</span></Link>))}
+              {data.kinds.filter(k => k !== 'project').map(k => (
+                <Link key={k} to={`/graph?kinds=${k}`} className="inline-flex items-center gap-1.5 whitespace-nowrap text-[12px] text-muted hover:text-ink">
+                  {CATEGORY[k].label} <span>{data.nodes.filter((n: any) => n.kind === k).length}</span></Link>))}
             </div>}</div>
         </div>
         <div className="relative flex items-center gap-1">
@@ -328,7 +334,7 @@ function GraphPreview() {
             </div></>}
         </div>
       </div>
-      <div className="relative min-h-[440px] flex-1">
+      <div className="relative min-h-[440px] flex-1 lg:min-h-[560px]">
         {g.isLoading ? <div className="flex h-full items-center justify-center text-muted"><Loader2 className="size-5 animate-spin" /></div>
           : !data?.nodes.length ? <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center text-[13.5px] text-muted"><Network className="size-8 text-[#a78bfa]" />The graph fills in as you add memories, projects and documents.<Link to="/memory?new=1" className="text-accent-ink hover:underline">Add your first memory</Link></div>
           : <>

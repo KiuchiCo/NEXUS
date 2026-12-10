@@ -45,3 +45,11 @@ def test_graph_entities_edges_path_and_navigation(client):
     assert client.get("/api/graph/search", params={"q": "embed"}).json()[0]["label"] == "Embeddings"
     meta = client.get("/api/graph/meta").json()
     assert meta["relations"]["DEPENDS_ON"] >= 1 and "SUPERSEDES" in meta["relations"]
+
+
+def test_overview_keeps_every_project_when_newer_records_pile_up(client):
+    old = client.post("/api/projects", json={"name": "Oldest project in view"}).json()
+    for i in range(30):  # a burst of newer, unrelated records
+        client.post("/api/memory", json={"title": f"Burst note {i}", "content": f"Unrelated burst note number {i}."})
+    g = client.get("/api/graph", params={"limit": 20, "kinds": "project,memory"}).json()
+    assert old["id"] in [n["ref_id"] for n in g["nodes"] if n["kind"] == "project"]

@@ -35,6 +35,7 @@ def _source_note(src: dict) -> str:
 def _find(db: Session, item: dict, project_id: int | None):
     """The existing record this item corresponds to, if any: (record, how it matched)."""
     k, title = item["type"], item.get("title", "")
+    naming.policies(db)  # refresh the known project prefixes that bare() strips
     if k == "memory":
         hit = memory.find_similar(db, f"{title}\n{item.get('content', '')}", threshold=settings_svc.get(db, "memory")["duplicate_threshold"], limit=1)
         return (hit[0][0], f"similar memory ({hit[0][1]:.2f})") if hit else (None, None)
@@ -102,7 +103,8 @@ def plan(db: Session, payload: dict) -> list[dict]:
         else:
             action = "exists"
         out.append({"index": i, "type": item["type"], "title": item.get("title") or item.get("name"), "action": action,
-                    "existing_id": getattr(rec, "id", None), "matched_by": how})
+                    "existing_id": getattr(rec, "id", None), "matched_by": how,
+                    **({"naming_preview": naming.check(db, item["title"], pid)} if pid and item.get("title") else {})})  # what the write would store
     return out
 
 
@@ -142,7 +144,7 @@ def _apply(db, payload, steps, made, *, actor, note, detail, pid, stamp, src) ->
                                    "importance": int(item.get("importance", 3)), "confidence": float(item.get("confidence", 0.8)),
                                    "source": note[:300]},
                               actor=actor, sources=[{"source_type": "import", "detail": detail}], dedupe=True)
-            step["id"] = m.id
+            step["id"], step["naming"] = m.id, naming.result_for(m)
             made[title.lower()] = ("memory", m.id)
         elif k == "decision":
             if act == "exists":
@@ -165,6 +167,7 @@ def _apply(db, payload, steps, made, *, actor, note, detail, pid, stamp, src) ->
                 events.log(db, "decision.recorded" if act == "create" else "decision.updated", f"Decision {'imported' if act == 'create' else 'updated'}: {d.title}",
                            entity_type="decision", entity_id=d.id, actor=actor)
                 step["id"] = d.id
+            step["naming"] = naming.result_for(d if act != "exists" else db.get(Decision, step["id"]))
             made[title.lower()] = ("decision", step["id"])
         elif k == "task":
             status = item.get("status") if item.get("status") in TSTATUS else "proposed"
@@ -185,7 +188,7 @@ def _apply(db, payload, steps, made, *, actor, note, detail, pid, stamp, src) ->
                 db.flush()
                 records.sync(db, t)
                 events.log(db, "task.created", f"Task imported: {t.title}", entity_type="task", entity_id=t.id, actor=actor)
-            step["id"] = t.id
+            step["id"], step["naming"] = t.id, naming.result_for(t)
             made[title.lower()] = ("task", t.id)
         elif k == "document":
             d = documents.upsert_text(db, source=item.get("key") or f"import:{title}", title=title, text=redact(item["text"]),
@@ -197,7 +200,7 @@ def _apply(db, payload, steps, made, *, actor, note, detail, pid, stamp, src) ->
             records.sync(db, d)
             events.log(db, "document.created" if act == "create" else "document.updated", f"Document {'imported' if act == 'create' else 'updated'}: {d.title}",
                        entity_type="document", entity_id=d.id, actor=actor)
-            step["id"] = d.id
+            step["id"], step["naming"] = d.id, naming.result_for(d)
             made[title.lower()] = ("document", d.id)
         elif k == "project":
             p = db.get(Project, step["existing_id"]) if step.get("existing_id") else Project(name=item["name"][:200])
@@ -240,6 +243,7 @@ def _ref(db: Session, spec, made: dict) -> tuple[str, int] | None:
     if isinstance(spec, dict) and spec.get("type") and spec.get("id"):
         return (spec["type"], int(spec["id"]))
     title = str(spec).lower()
+    naming.policies(db)
     if title in made:
         return made[title]
     for ref_type, model, col in (("decision", Decision, Decision.title), ("task", Task, Task.title), ("document", Document, Document.title),

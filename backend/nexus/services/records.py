@@ -15,7 +15,7 @@ def sync(db: Session, obj) -> None:
         graph.sync_tags(db, node, obj.tags)
         indexing.index(db, "memory", obj.id, obj.title, obj.content, project_id=obj.project_id, privacy=obj.privacy)
     elif isinstance(obj, Project):
-        graph.ensure_node(db, "project", obj.id, obj.name, props={"status": obj.status})
+        graph.ensure_node(db, "project", obj.id, obj.name, props={"status": obj.status, "color": obj.color})
         body = "\n".join([obj.description, *[f"Objective: {o}" for o in obj.objectives], obj.notes])
         indexing.index(db, "project", obj.id, obj.name, body, project_id=obj.id)
     elif isinstance(obj, Task):

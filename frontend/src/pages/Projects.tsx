@@ -11,6 +11,62 @@ import { TaskEditor } from './Tasks'
 
 const STATUSES = ['planning', 'active', 'paused', 'done', 'archived']
 
+/** Mirrors the server's prefix rules (services/naming.validate_prefix) so the form can say what is wrong before saving. */
+export function prefixError(prefix: string): string | null {
+  const p = prefix.trim()
+  if (!p) return null
+  if (p.length > 60 || /[|\n\r\t]/.test(p)) return 'At most 60 characters, on one line, without the | separator.'
+  if (/[:\]\[]$|^[[\-–—]/.test(p) || !/\w/.test(p)) return 'A plain name such as SYNTH: no brackets, trailing colon or leading dash.'
+  return null
+}
+
+function NamingRepair({ pid, onClose }: { pid: number; onClose: () => void }) {
+  const qc = useQueryClient()
+  const toast = useToast()
+  const q = useQuery({ queryKey: ['project-naming', pid], queryFn: () => api.get(`/projects/${pid}/naming`) })
+  const stale: any[] = q.data?.stale ?? []
+  const [on, setOn] = useState<Set<string>>(new Set())  // nothing is selected until the owner ticks it
+  const key = (x: any) => `${x.type}:${x.id}`
+  const chosen = stale.filter(x => on.has(key(x)))
+  const run = useMutation({
+    mutationFn: () => api.post(`/projects/${pid}/naming/repair`, { approve: true, records: chosen.map(x => [x.type, x.id]) }),
+    onSuccess: (r: any) => { toast(r.all_verified ? `${r.repaired.length} title${r.repaired.length === 1 ? '' : 's'} rewritten and verified` : 'Some titles could not be verified', r.all_verified ? undefined : 'error'); qc.invalidateQueries({ queryKey: ['project'] }); qc.invalidateQueries({ queryKey: ['project-naming'] }); onClose() },
+    onError: (e: Error) => toast(e.message, 'error'),
+  })
+  return (
+    <Dialog open onClose={onClose} title="Titles that do not match the naming rule" wide
+      footer={<><Button variant="ghost" onClick={onClose}>Close</Button><Button variant="primary" disabled={!chosen.length} loading={run.isPending} onClick={() => run.mutate()}>{chosen.length ? `Rewrite ${chosen.length} selected` : 'Select titles to rewrite'}</Button></>}>
+      <p className="mb-3 text-[13px] text-muted">Nothing is changed until you confirm. Each rewrite keeps the previous title (version or history) and is logged in Activity.</p>
+      {q.isLoading ? <Loading /> : !stale.length ? <p className="text-[13px] text-muted">Every title follows the rule.</p> : (<>
+        <label className="mb-2 flex items-center gap-2 text-[12.5px] text-muted"><input type="checkbox" className="accent-[#8b5cf6]" checked={chosen.length === stale.length}
+          onChange={e => setOn(e.target.checked ? new Set(stale.map(key)) : new Set())} />Select all {stale.length}</label>
+        <ul className="divide-y divide-line">{stale.map(x => (
+          <li key={key(x)} className="flex items-start gap-3 py-2 text-[13px]">
+            <input type="checkbox" aria-label={`Rewrite ${x.old}`} className="mt-1 accent-[#8b5cf6]" checked={on.has(key(x))}
+              onChange={() => setOn(o => { const n = new Set(o); n.has(key(x)) ? n.delete(key(x)) : n.add(key(x)); return n })} />
+            <div className="min-w-0 flex-1"><div className="truncate text-muted line-through">{x.old}</div><div className="truncate">{x.new}</div></div>
+            <Badge>{x.type}</Badge>
+          </li>))}</ul></>)}
+    </Dialog>
+  )
+}
+
+function NamingCard({ pid }: { pid: number }) {
+  const [open, setOpen] = useState(false)
+  const q = useQuery({ queryKey: ['project-naming', pid], queryFn: () => api.get(`/projects/${pid}/naming`) })
+  if (!q.data) return null
+  const n = q.data.stale.length
+  return (
+    <Card><SectionTitle>Naming rule</SectionTitle>
+      <p className="text-[13px]">{q.data.prefix ? <>Titles start with <code className="rounded bg-sunken px-1.5 py-0.5">{q.data.prefix} | </code></> : 'No prefix set: titles are saved as written.'}</p>
+      {q.data.retired?.length > 0 && <p className="mt-1 text-[12px] text-muted">Earlier prefixes (still recognised): {q.data.retired.join(', ')}</p>}
+      <p className="mt-2 text-[12px] text-muted">{n ? `${n} existing title${n === 1 ? '' : 's'} do not match.` : 'All existing titles match.'}</p>
+      {n > 0 && <Button size="sm" className="mt-2" onClick={() => setOpen(true)}>Review titles</Button>}
+      {open && <NamingRepair pid={pid} onClose={() => setOpen(false)} />}
+    </Card>
+  )
+}
+
 export default function Projects() {
   const [params, setParams] = useSearchParams()
   const [status, setStatus] = useState('')
@@ -34,7 +90,7 @@ export default function Projects() {
             <Link key={p.id} to={`/projects/${p.id}`} className="group">
               <Card className="h-full transition-colors group-hover:border-line-strong">
                 <div className="mb-2 flex items-start justify-between gap-3">
-                  <h3 className="font-semibold text-[19px] leading-snug group-hover:text-accent">{p.name}</h3>
+                  <h3 className="flex items-center gap-2 font-semibold text-[19px] leading-snug group-hover:text-accent"><span aria-hidden className="size-2.5 shrink-0 rounded-full" style={{ background: p.color ?? '#64748b', boxShadow: `0 0 8px ${p.color ?? 'transparent'}` }} />{p.name}</h3>
                   <div className="flex shrink-0 gap-1.5">{['at_risk', 'off_track'].includes(p.health) && <Badge tone={HEALTH[p.health][0]} dot>{HEALTH[p.health][1]}</Badge>}<StatusBadge status={p.status} /></div>
                 </div>
                 <p className="line-clamp-2 min-h-[2.6em] text-[13px] text-muted">{p.description || 'No description yet.'}</p>
@@ -52,7 +108,7 @@ export default function Projects() {
 
 function ProjectEditor({ project, onClose }: { project: any; onClose: () => void }) {
   const isNew = !project.id
-  const [f, setF] = useState({ name: '', description: '', status: 'active', objectives: [] as string[], milestones: [] as any[], notes: '', ...project })
+  const [f, setF] = useState({ name: '', description: '', status: 'active', objectives: [] as string[], milestones: [] as any[], notes: '', naming_prefix: '', ...project, color: project.color ?? '' })
   const [ms, setMs] = useState({ title: '', due: '' })
   const [obj, setObj] = useState('')
   const [more, setMore] = useState(!isNew)
@@ -61,7 +117,7 @@ function ProjectEditor({ project, onClose }: { project: any; onClose: () => void
   const toast = useToast()
   const save = useMutation({
     mutationFn: () => {
-      const body = { name: f.name, description: f.description, status: f.status, objectives: f.objectives, milestones: f.milestones, notes: f.notes }
+      const body = { name: f.name, description: f.description, status: f.status, objectives: f.objectives, milestones: f.milestones, notes: f.notes, naming_prefix: (f.naming_prefix ?? '').trim(), ...(f.color ? { color: f.color } : {}) }
       return isNew ? api.post('/projects', body) : api.patch(`/projects/${project.id}`, { ...body, expected_updated_at: project.updated_at })
     },
     onSuccess: p => { toast(isNew ? 'Project created' : 'Project updated'); qc.invalidateQueries({ queryKey: ['projects'] }); qc.invalidateQueries({ queryKey: ['project'] }); onClose(); if (isNew) nav(`/projects/${p.id}`) },
@@ -69,10 +125,18 @@ function ProjectEditor({ project, onClose }: { project: any; onClose: () => void
   })
   return (
     <Dialog open onClose={onClose} title={isNew ? 'New project' : 'Edit project'} wide
-      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!f.name.trim()} loading={save.isPending} onClick={() => save.mutate()}>{isNew ? 'Create project' : 'Save'}</Button></>}>
+      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!f.name.trim() || !!prefixError(f.naming_prefix ?? '')} loading={save.isPending} onClick={() => save.mutate()}>{isNew ? 'Create project' : 'Save'}</Button></>}>
       <div className="grid gap-4 md:grid-cols-[1fr_180px]">
         <Field label="Name" className="md:col-span-2"><Input autoFocus value={f.name} onChange={e => setF({ ...f, name: e.target.value })} placeholder="e.g. Website relaunch" /></Field>
         <Field label="What is it about?" hint="One or two sentences. NEXUS uses this as context whenever you ask about the project." className="md:col-span-2"><Textarea rows={3} value={f.description} onChange={e => setF({ ...f, description: e.target.value })} /></Field>
+        <Field label="Title prefix" error={prefixError(f.naming_prefix ?? '') ?? undefined}
+          hint={isNew ? 'Optional. Every record in this project is titled “prefix | name”. Leave empty for no prefix.' : 'Changing it never rewrites existing titles; review them afterwards on the project page.'}>
+          <Input value={f.naming_prefix ?? ''} onChange={e => setF({ ...f, naming_prefix: e.target.value })} placeholder="e.g. SYNTH" maxLength={60} /></Field>
+        <div className="self-end pb-2 text-[12.5px] text-muted">Example: <span className="text-ink">{(f.naming_prefix ?? '').trim() && !prefixError(f.naming_prefix ?? '') ? `${f.naming_prefix.trim()} | Architecture decisions` : 'Architecture decisions'}</span></div>
+        <Field label="Colour" hint={isNew ? 'Its branches in the knowledge graph. Leave it and NEXUS picks one no other project uses.' : 'Its branches in the knowledge graph.'}>
+          <div className="flex items-center gap-3"><input type="color" aria-label="Project colour" value={f.color || '#8b5cf6'} onChange={e => setF({ ...f, color: e.target.value })} className="h-9 w-14 cursor-pointer rounded border border-line bg-transparent p-0.5" />
+            <span className="text-[12.5px] text-muted">{f.color ? f.color : 'Automatic'}</span>
+            {f.color && isNew && <button type="button" className="text-[12px] text-accent-ink hover:underline" onClick={() => setF({ ...f, color: '' })}>Use automatic</button>}</div></Field>
         <MoreOptions open={more} onToggle={() => setMore(m => !m)} what="goals, milestones, status, notes" className="md:col-span-2" />
         {more && <>
         <Field label="Status"><Select value={f.status} onChange={e => setF({ ...f, status: e.target.value })}>{STATUSES.map(s => <option key={s}>{s}</option>)}</Select></Field>
@@ -169,6 +233,7 @@ export function ProjectDetail() {
               {!p.decisions.length ? <p className="text-[13px] text-muted">None yet.</p> : <ul className="space-y-2.5">{p.decisions.slice(0, 5).map((d: any) =>
                 <li key={d.id}><Link to={`/decisions?open=${d.id}`} className="block text-[13px] font-medium hover:text-accent">{d.title}</Link><div className="text-[12px] text-muted">{date(d.decided_at)}</div></li>)}</ul>}
             </Card>
+            <NamingCard pid={pid} />
             <Card><SectionTitle action={<Link to={`/graph?focus=${p.graph.nodes.find((n: any) => n.ref_type === 'project' && n.ref_id === pid)?.id ?? ''}`} className="text-[12.5px] text-accent-ink hover:underline"><Network className="inline size-3.5" /> See in graph</Link>}>Connected to this project</SectionTitle>
               <p className="text-[13px] text-muted">{p.graph.nodes.length > 1 ? `${p.graph.nodes.length - 1} linked items: tasks, notes, documents and decisions.` : 'Nothing linked yet. Tasks, memories, documents and decisions you add to this project appear here.'}</p>
               <p className="mt-2 text-[12px] text-muted">{p.all_agents ? 'All agents can use this project as context.' : `${p.agents.length} agents can use this project: ${p.agents.map((a: any) => a.name).join(', ')}.`}</p>

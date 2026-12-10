@@ -5,6 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..security import current_user
+from ..services import naming
 
 SECRET_COLUMNS = {"api_key_enc", "credentials_enc", "env_enc", "password_hash", "tsv", "embedding"}
 
@@ -17,6 +18,8 @@ def router(prefix: str, tag: str) -> APIRouter:
 def row(obj, **extra) -> dict[str, Any]:
     d = {c.key: getattr(obj, c.key) for c in obj.__table__.columns if c.key not in SECRET_COLUMNS}
     d.update(extra)
+    if isinstance(obj, naming.TYPES):  # every record says whether its title was corrected, and why
+        d.setdefault("naming", naming.result_for(obj))
     return d
 
 

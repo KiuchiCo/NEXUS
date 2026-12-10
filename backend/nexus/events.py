@@ -61,7 +61,8 @@ def log(db: Session, type: str, summary: str, *, entity_type: str | None = None,
         db.add(Notification(title=notify, body=ev.summary, level=level,
                             link=f"/{entity_type}s/{entity_id}" if entity_type and entity_id else None))
     _pending(db).append({"type": type, "summary": ev.summary, "entity_type": entity_type,
-                         "entity_id": entity_id, "actor": actor, "level": level, "data": ev.data})
+                         "entity_id": entity_id, "actor": actor, "level": level, "data": ev.data,
+                         "bulk_import": bool(db.info.get("nexus_bulk_import"))})  # imports never fan out into automations
     logger.info("%s %s", type, ev.summary[:200])
     return ev
 

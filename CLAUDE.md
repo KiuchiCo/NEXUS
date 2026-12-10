@@ -26,6 +26,8 @@ AFTER DEVELOPMENT
 13. Confirm the graph reflects the change: `graphify explain "<new symbol>"`.
 14. Update README.md, docs/ARCHITECTURE.md or GRAPHIFY_GUIDE.md when behaviour or setup changes.
 15. Record significant architectural decisions in the NEXUS decision log (Decisions module).
+16. At the end of a long session, bring its knowledge into NEXUS with the `import_session_knowledge` MCP tool (or
+    `POST /api/gateway/import`): preview with dry_run, then apply. Label what the owner said versus what Claude proposed.
 
 ## Conventions and boundaries
 

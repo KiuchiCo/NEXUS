@@ -51,11 +51,11 @@ def actor() -> str:
 
 @server.tool()
 def search_memory(query: str, limit: int = 8, project: str | None = None) -> list[dict]:
-    """Semantic + keyword search over active memories. project ("AVEN.", "VANTIQ" or "NEXUS") keeps only that
+    """Semantic + keyword search over active memories. project (a project name or prefix, e.g. "SYNTH") keeps only that
     project's memories plus project-neutral ones."""
     with session("memory:read") as db:
         return indexing.search(db, query, types=["memory"], limit=min(limit, 25), exclude_privacy=["sensitive"],
-                               project_family=naming.family_named(project))
+                               project_family=naming.prefix_for(db, project))
 
 
 @server.tool()
@@ -80,7 +80,9 @@ def create_memory(title: str, content: str, category: str = "knowledge", type: s
                                "project_id": project_id, "source": actor(), "confidence": 0.75},
                           actor=f"agent:{actor()}", sources=[{"source_type": "integration", "detail": actor()}])
         db.commit()
-        return {"memory_id": m.id, "status": m.status, "deduplicated": getattr(m, "deduplicated", False)}
+        return {"memory_id": m.id, "status": m.status, "deduplicated": getattr(m, "deduplicated", False), "title": m.title,
+                "project_id": m.project_id, "title_corrected": m.title != title,
+                "naming": naming.result_for(m)}  # the stored title is authoritative
 
 
 @server.tool()
@@ -93,7 +95,7 @@ def update_memory(memory_id: int, content: str | None = None, tags: list[str] | 
         # External edits go back through review before agents rely on them again.
         memory.update(db, m, {k: v for k, v in {"content": content, "tags": tags, "status": "needs_review"}.items() if v is not None}, actor=actor())
         db.commit()
-        return {"memory_id": m.id, "status": m.status}
+        return {"memory_id": m.id, "status": m.status, "title": m.title, "project_id": m.project_id, "naming": naming.result_for(m)}
 
 
 @server.tool()
@@ -176,10 +178,10 @@ def update_task(task_id: int, status: str | None = None, progress: int | None = 
 
 @server.tool()
 def search_documents(query: str, limit: int = 8, project: str | None = None) -> list[dict]:
-    """Semantic search over document chunks. project ("AVEN.", "VANTIQ" or "NEXUS") filters as in search_memory."""
+    """Semantic search over document chunks. project (a project name or prefix) filters as in search_memory."""
     with session("documents:read") as db:
         return indexing.search(db, query, types=["document"], limit=min(limit, 25), exclude_privacy=["sensitive"],
-                               project_family=naming.family_named(project))
+                               project_family=naming.prefix_for(db, project))
 
 
 @server.tool()

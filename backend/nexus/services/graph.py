@@ -3,7 +3,7 @@ Records (memory, project, task, ...) are mirrored as nodes keyed by (ref_type, r
 free entities (concept, topic, organisation, person) have no ref."""
 import re
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..models import GraphEdge, GraphNode
@@ -119,7 +119,11 @@ def neighborhood(db: Session, start_ids: list[int], depth: int = 1, rels: list[s
 
 def overview(db: Session, kinds: list[str] | None = None, rels: list[str] | None = None,
              limit: int = 400) -> tuple[list[GraphNode], list[GraphEdge]]:
-    q = select(GraphNode).order_by(GraphNode.created_at.desc()).limit(limit)
+    # Every project first, then the best-connected nodes, so the hubs (and what hangs off them) are never crowded out
+    # by a burst of recent records, which a newest-first window would do.
+    degree = (select(func.count(GraphEdge.id)).where((GraphEdge.source_id == GraphNode.id) | (GraphEdge.target_id == GraphNode.id))
+              .correlate(GraphNode).scalar_subquery())
+    q = select(GraphNode).order_by((GraphNode.kind == "project").desc(), degree.desc(), GraphNode.created_at.desc()).limit(limit)
     if kinds:
         q = q.where(GraphNode.kind.in_(kinds))
     nodes = list(db.scalars(q))

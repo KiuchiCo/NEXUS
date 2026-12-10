@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildScene } from './Home'
+import { buildScene, previewGraph } from './Home'
 
 describe('buildScene', () => {
   const nodes = [
@@ -24,5 +24,30 @@ describe('buildScene', () => {
 
   it('is the same on every load', () => {
     expect(buildScene(nodes, edges).pts.map(p => p.x)).toEqual(pts.map(p => p.x))
+  })
+})
+
+
+describe('previewGraph', () => {
+  it('always keeps every project, even unconnected ones, and drops loose items', () => {
+    const g = previewGraph({
+      nodes: [{ id: 1, kind: 'project' }, { id: 2, kind: 'project' }, { id: 3, kind: 'memory' }, { id: 4, kind: 'memory' }, { id: 5, kind: 'topic' }],
+      edges: [{ source: 3, target: 1 }, { source: 4, target: 5 }],
+    })
+    expect(g.nodes.map(n => n.id)).toEqual([1, 2, 3])  // project 2 has no links but stays; memory 4 only links to a topic
+    expect(buildScene(g.nodes, g.edges).pts.filter(p => p.core)).toHaveLength(2)  // a core is drawn for each project
+  })
+})
+
+describe('project colours', () => {
+  it('colours each project and everything linked to it', async () => {
+    const { ownerColors } = await import('../lib/projectColor')
+    const nodes = [{ id: 1, kind: 'project', props: { color: '#ff0000' } }, { id: 2, kind: 'project', props: { color: '#00ff00' } },
+      { id: 3, kind: 'memory' }, { id: 4, kind: 'task' }, { id: 5, kind: 'memory' }]
+    const edges = [{ source: 3, target: 1 }, { source: 2, target: 4 }, { source: 3, target: 2 }]
+    const c = ownerColors(nodes, edges)
+    expect([c.get(1), c.get(2), c.get(3), c.get(4), c.has(5)]).toEqual(['#ff0000', '#00ff00', '#ff0000', '#00ff00', false])
+    const scene = buildScene(nodes, edges)
+    expect(scene.pts.filter(p => p.core).map(p => p.color).sort()).toEqual(['#00ff00', '#ff0000'])
   })
 })
