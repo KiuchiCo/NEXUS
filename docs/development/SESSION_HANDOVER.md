@@ -1,14 +1,14 @@
 # Session Handover
 
-Updated: 11 December 2026 (Australia/Melbourne)
+Updated: 12 December 2026 (Australia/Melbourne)
 
 ## Session 00 — Development Director
 
 - Objective: coordinate six persistent specialist Codex threads under project `NEXUS -> J.A.R.V.I.S.`; complete first reliability wave while preserving all existing repository and memory state.
-- Current checkout: `/Users/Business/NEXUS`, branch `main`, HEAD `7f48d811d04de3aa262ca6d6cdf0331c3e1d9aa8`.
+- Current checkout: `/Users/Business/NEXUS`, branch `main`, current committed base `a8fa5b2ec86af1172bd02413cead237a110e79be`, with the reviewed approval-dispatch and Fish Audio TTS candidate in the working tree.
 - Existing actual model/effort: GPT-6 Luna / medium. Requested: GPT-6.2 Astra / high. Available thread tools cannot change the current thread model; use Codex model picker manually if needed.
 - All six specialists are created with persistent thread IDs, exact requested specialist models/efforts, and isolated `jarvis/*` branches/worktrees. Registry: `TEAM_REGISTRY.md`.
-- Next: complete review and acceptance of approval-integrity candidate, then continue the remaining authorization/context/routing items. HUD is integrated and verified. Keep all migrations isolated pending review and a separate deployment gate.
+- Approval dispatch passes the updated security and focused QA review for one-time execution per approval, including reviewed event-selected targets and credential redaction. Duplicate trigger occurrences, interrupted workflow tails, uncertain external effects and synchronous stop latency remain open controls. Session 02 reviewed successor migration `c8e24a0e6f31` against both known schema shapes on disposable PostgreSQL; keep all migrations unapplied to the authoritative memory store until populated-backup restore, key recovery and deployment gates are complete. Fish Audio TTS is implemented locally; live synthesis awaits the user's API key.
 
 ## Session 05 — Reliability & Integrations
 
@@ -32,13 +32,13 @@ Updated: 11 December 2026 (Australia/Melbourne)
 - Added 8 focused tests in the QA worktree only: 4 pass, 4 fail against initial candidate. Combined backend suite: 123 passed, 4 failed. Exact evidence: `docs/development/agents/06-qa.md` in the QA worktree.
 - Session 05 final candidate retest: 140 backend tests plus the separate loopback wire-gate probes passed in the QA worktree. The primary integrated checkout passed 131 backend tests and 17 frontend tests plus TypeScript. QA confirmed the earlier stop-before-dispatch race no longer reproduced on final hashes. All test DBs were disposable; the lease migration remains unapplied in the authoritative store.
 
-## Wave 2 sessions now active
+## Wave 2 session results
 
-- 01 Backend & Orchestration: `01a264e8-a1d2-7190-bdb0-417807537c83` (`jarvis/backend-orchestration`), audit complete and implementing the approval-integrity slice in its isolated worktree.
+- 01 Backend & Orchestration: `01a264e8-a1d2-7190-bdb0-417807537c83` (`jarvis/backend-orchestration`), approval-integrity slice integrated in the primary working tree and accepted for scoped per-approval dispatch.
 - 03 Frontend & HUD: `01a264e8-ac1c-7342-a8d6-05183b19cbe4` (`jarvis/frontend-hud`), integrated from saved reference images; 26 frontend tests, typecheck, production build, and isolated desktop/mobile checks passed. Generated screenshots are in the Codex visualization directory; implementation evidence is `agents/03-frontend.md`.
-- 04 Security & Governance: `01a264e8-b62c-7fb0-82f3-e918a212d31b`, reviewing the approval policy and candidate read-only.
-- 02 NEXUS & Database: `01a264e6-e16a-7fd0-a143-255571c6bd17`, available to review any additive receipt migration; no migration application.
-- 06 Testing & QA: `01a264e6-d7ff-7d43-a6fe-432a68313137`, preparing independent acceptance coverage and waiting for an isolated candidate.
+- 04 Security & Governance: `01a264e8-b62c-7fb0-82f3-e918a212d31b`, approval-dispatch review complete with the limitations in `agents/04-security.md`.
+- 02 NEXUS & Database: `01a264e6-e16a-7fd0-a143-255571c6bd17`, final migration successor review complete; populated restore and key recovery remain open; no migration application.
+- 06 Testing & QA: `01a264e6-d7ff-7d43-a6fe-432a68313137`, focused approval-candidate acceptance complete; full-suite rerun on final corrective snapshot remains open.
 - 04 Security & Governance: `01a264e8-b62c-7fb0-82f3-e918a212d31b` (`jarvis/security-governance`).
 
 ## Shared development constraints
@@ -48,6 +48,7 @@ Worktrees do not share uncommitted changes. Use explicit reviewed copies/patches
 ## Session 04 — Security review hold
 
 - First independent review completed by `01a264e8-b62c-7fb0-82f3-e918a212d31b` on `jarvis/security-governance`; full report copied to `docs/development/agents/04-security.md`.
+- Re-review of approval-dispatch v2 found its earlier stale-trigger, MCP-error, and worker-trace redaction findings closed. It accepted one-time dispatch for individually approved actions but held autonomous event-selected target scope and bounded stop latency. QA subsequently found a case-sensitive URL-redaction bypass. The current primary candidate fixes that bypass, encrypts new raw workflow trigger payloads, and requires approval for event-derived target selection; repeat review is pending.
 - Review inspected candidate hashes `agents.py` 7d3e66e5 and `providers.py` fe7a831e; QA's failing probe was from an earlier snapshot. The reviewer still finds an unsent transport can start after stop HTTP 200 because coordination releases before transport ownership.
 - A stale ordinary settings write can race and clear the committed emergency-stop flag. Session 05 is fixing these on current candidate. Require re-review against exact stable hashes and tests before accepting emergency stop.
 - Broader whole-system gaps include pending approval dispatch, workflow actions, and after-run extraction outside worker stop controls. These remain separate follow-up scope.

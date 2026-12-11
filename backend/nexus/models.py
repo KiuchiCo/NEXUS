@@ -425,6 +425,7 @@ class Workflow(Base):
     trigger: Mapped[dict] = mapped_column(J, default=dict)  # {type: manual|schedule|event, every_minutes, event}
     conditions: Mapped[list] = mapped_column(J, default=list)  # [{field, op, value}]
     actions: Mapped[list] = mapped_column(J, default=list)  # [{type, params, requires_approval}]
+    revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = created()
     updated_at: Mapped[datetime] = updated()
@@ -434,8 +435,10 @@ class WorkflowRun(Base):
     __tablename__ = "workflow_runs"
     id: Mapped[int] = mapped_column(primary_key=True)
     workflow_id: Mapped[int] = mapped_column(ForeignKey("workflows.id", ondelete="CASCADE"), index=True)
+    workflow_revision: Mapped[int | None] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(30), default="running")  # running|waiting_approval|completed|failed|skipped
     trigger_payload: Mapped[dict] = mapped_column(J, default=dict)
+    trigger_payload_enc: Mapped[str | None] = mapped_column(Text)
     next_action: Mapped[int] = mapped_column(Integer, default=0)
     log: Mapped[list] = mapped_column(J, default=list)
     error: Mapped[str | None] = mapped_column(Text)
@@ -456,6 +459,11 @@ class Approval(Base):
     result: Mapped[Any] = mapped_column(J, nullable=True)
     created_at: Mapped[datetime] = created()
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    binding_enc: Mapped[str | None] = mapped_column(Text)
+    decided_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    dispatch_state: Mapped[str | None] = mapped_column(String(24))
+    dispatch_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    dispatch_finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class ActivityEvent(Base):

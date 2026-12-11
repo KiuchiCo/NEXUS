@@ -3,10 +3,11 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlarmClock, Check, ChevronDown, CircleAlert, FileText, History, ListChecks, RefreshCw, Save, Shield, X } from 'lucide-react'
+import { AlarmClock, Check, ChevronDown, CircleAlert, FileText, History, ListChecks, RefreshCw, Save, X } from 'lucide-react'
 import { api } from '../lib/api'
 import { ago, md } from '../lib/format'
-import { Badge, Button, cx, Dialog, EmptyState, ErrorState, Field, Input, Loading, Select, Textarea, useToast } from './ui'
+import { ApprovalReview } from './ApprovalReview'
+import { Badge, Button, cx, Dialog, EmptyState, Field, Input, Loading, Select, Textarea, useToast } from './ui'
 
 const KIND_TONE: Record<string, 'red' | 'amber' | 'violet' | 'blue' | 'neutral'> = {
   approval: 'violet', deadline: 'red', blocker: 'amber', failure: 'red', review: 'blue', decision: 'violet', system: 'amber',
@@ -29,19 +30,11 @@ export function useActionState() {
 /** Ranked list of what needs the owner, computed from records. `exclude` drops kinds shown elsewhere on the page. */
 export function ActionCentre({ projectId, limit = 8, exclude = [], title = 'Action Centre', empty = true }:
   { projectId?: number; limit?: number; exclude?: string[]; title?: string; empty?: boolean }) {
-  const qc = useQueryClient()
-  const toast = useToast()
   const q = useQuery({ queryKey: ['actions', projectId ?? 'all'], queryFn: () => api.get('/intelligence/actions', projectId ? { project_id: projectId } : undefined) })
   const state = useActionState()
   const [all, setAll] = useState(false)
-  const act = useMutation({
-    mutationFn: ({ path, body, patch }: { path: string; body?: any; patch?: boolean; msg: string }) => patch ? api.patch(path, body) : api.post(path, body),
-    onSuccess: (_d, v) => { toast(v.msg); qc.invalidateQueries() },
-    onError: (e: Error) => toast(e.message, 'error'),
-  })
   const items = (q.data ?? []).filter((a: any) => !exclude.some(x => a.kind === x || a.key.startsWith(x)))
   if (q.isLoading) return <div className="panel p-5"><Loading label="Checking what needs you" /></div>
-  if (q.isError) return <div className="panel p-5"><ErrorState error={q.error} retry={() => q.refetch()} /></div>
   if (!items.length && !empty) return null
   const shown = all ? items : items.slice(0, limit)
   return (
@@ -62,11 +55,7 @@ export function ActionCentre({ projectId, limit = 8, exclude = [], title = 'Acti
                   <div className="line-clamp-2 text-[12px] text-muted">{a.reason}</div>
                 </div>
                 <div className="ml-auto flex items-center gap-1">
-                  {a.verbs.includes('approve') && <>
-                    <Button size="sm" variant="ghost" icon={<Shield className="size-3.5" />} onClick={() => act.mutate({ path: `/approvals/${ref.ref_id}/review`, msg: 'Security Agent is reviewing this action' })}>Security review</Button>
-                    <Button size="sm" variant="ghost" onClick={() => act.mutate({ path: `/approvals/${ref.ref_id}/reject`, msg: 'Rejected' })}>Reject</Button>
-                    <Button size="sm" variant="primary" onClick={() => act.mutate({ path: `/approvals/${ref.ref_id}/approve`, msg: 'Approved' })}>Approve</Button>
-                  </>}
+                  {a.verbs.includes('approve') && <ApprovalReview id={ref.ref_id} />}
                   {a.verbs.includes('complete') && ref.ref_type === 'task' &&
                     <Link to={`/tasks?open=${ref.ref_id}`} className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[12.5px] text-ink-2 hover:bg-sunken hover:text-ink"><Check className="size-3.5" />Review and verify</Link>}
                   {a.verbs.includes('retry') &&

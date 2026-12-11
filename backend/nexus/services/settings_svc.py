@@ -53,7 +53,8 @@ def put(db: Session, key: str, value: dict) -> dict:
         # Routine settings updates merge the current stop flag under the same lock
         # used by dispatch and stop/resume, even if this session previously read it.
         lock_agent_execution(db)
-    merged = {**get(db, key), **value}
+    current = get(db, key)
+    merged = {**current, **value}
     if key == "routing":
         for name in ("per_run_budget_usd", "per_task_budget_usd", "per_agent_daily_budget_usd",
                      "global_daily_budget_usd", "global_monthly_budget_usd"):
@@ -74,6 +75,10 @@ def put(db: Session, key: str, value: dict) -> dict:
                 if not isinstance(amount, (int, float)) or isinstance(amount, bool) or amount < 0:
                     raise ValueError(f"Each model price needs a non-negative {rate}.")
     if key == "agents":
+        if value.get("execution_stopped") and not current.get("execution_stopped"):
+            # Only dedicated stop/resume writes the stop flag. Retain the generation
+            # across resume so approvals from before a stop cannot be dispatched later.
+            merged["approval_stop_generation"] = current.get("approval_stop_generation", 0) + 1
         timeout = merged.get("run_timeout_seconds")
         if not isinstance(timeout, int) or isinstance(timeout, bool) or not 30 <= timeout <= 3600:
             raise ValueError("Run timeout must be from 30 to 3600 seconds.")

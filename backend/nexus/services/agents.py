@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from .. import events
 from ..db import SessionLocal
 from ..models import Agent, AgentRun, Conversation, Message, ModelAttempt, Notification, Task
-from ..security import redact
+from ..security import action_secrets, redact_action
 from . import context, memory, providers, records, settings_svc, tools
 
 log = logging.getLogger("nexus.agents")
@@ -77,14 +77,15 @@ def start(db: Session, agent: Agent, text: str, *, conversation_id: int | None =
             raise ValueError("Agent must pass policy validation before its test run")
     elif agent.status != "active" or agent.lifecycle_state != "active":
         raise ValueError(f"Agent '{agent.name}' is paused")
-    run = AgentRun(agent_id=agent.id, input=redact(text), conversation_id=conversation_id, project_id=project_id,
+    run = AgentRun(agent_id=agent.id, input=redact_action(text, action_secrets(text)),
+                   conversation_id=conversation_id, project_id=project_id,
                    task_id=task_id, retry_of_run_id=retry_of_run_id,
-                   retry_evidence=redact(retry_evidence) if retry_evidence else None, status="queued",
+                   retry_evidence=redact_action(retry_evidence) if retry_evidence else None, status="queued",
                    execution_mode=execution_mode,
                    timeout_seconds=cfg["run_timeout_seconds"])
     db.add(run)
     db.flush()
-    events.log(db, "agent.run_started", f"{agent.name} started: {text[:120]}", entity_type="agent_run",
+    events.log(db, "agent.run_started", f"{agent.name} started: {run.input[:120]}", entity_type="agent_run",
                entity_id=run.id, actor="user")
     db.commit()
     _dispatch_queued(run.id)
@@ -248,7 +249,7 @@ def _step(db: Session, run: AgentRun, step: dict, **fields) -> bool:
 
 
 def _append_step(run: AgentRun, step: dict, now: datetime) -> dict:
-    stored = json.loads(redact(json.dumps({"at": now.isoformat(), **step}, default=str)))
+    stored = redact_action(json.loads(json.dumps({"at": now.isoformat(), **step}, default=str)), action_secrets(step))
     run.steps = [*run.steps, stored]
     return stored
 
@@ -287,9 +288,9 @@ def execute(db: Session, run: AgentRun) -> AgentRun:
     try:
         return _execute(db, run)
     except Exception as exc:
-        log.exception("Run %s crashed", run_id)
+        log.error("Run %s crashed (%s)", run_id, type(exc).__name__)
         db.rollback()
-        return _finish(db, run, "failed", error=f"Internal error: {exc}")
+        return _finish(db, run, "failed", error=f"Internal error: {type(exc).__name__}")
     finally:
         stop.set()
         heartbeat.join(timeout=1)
@@ -335,17 +336,20 @@ def _execute(db: Session, run: AgentRun) -> AgentRun:
     specs = [] if test_mode else tools.specs_for(db, agent)
     max_calls = settings_svc.get(db, "agents")["max_tool_calls_per_run"]
     calls_made, ctx = 0, tools.Ctx(db, agent, run)
+    secrets: set[str] = set()
 
     for _ in range(max(1, agent.max_steps)):
         try:
-            resp = _run_chat(db, run, agent, provider, model, system, messages, specs)
+            resp = _run_chat(db, run, agent, provider, model, system, messages, specs, secrets=secrets)
         except providers.ProviderError as e:
-            return _finish(db, run, "failed", error=str(e))
-        if not _step(db, run, {"type": "model", "text": resp["text"][:4000],
-                               "tool_calls": [{"name": c["name"], "args": c["args"]} for c in resp["tool_calls"]]}):
+            return _finish(db, run, "failed", error=redact_action(str(e), secrets))
+        tool_calls = [{"name": call["name"], "args": call["args"]} for call in resp["tool_calls"]]
+        secrets.update(action_secrets(tool_calls))
+        text = redact_action(resp["text"], secrets)
+        if not _step(db, run, {"type": "model", "text": text[:4000], "tool_calls": redact_action(tool_calls, secrets)}):
             return run
-        if not resp["tool_calls"]:
-            return _finish(db, run, "completed", output=resp["text"])
+        if not tool_calls:
+            return _finish(db, run, "completed", output=text)
         if test_mode:
             return _finish(db, run, "failed", error="Lifecycle smoke test attempted to call a production tool")
         messages.append({"role": "assistant", "content": resp["text"], "tool_calls": resp["tool_calls"],
@@ -359,20 +363,23 @@ def _execute(db: Session, run: AgentRun) -> AgentRun:
                 calls_made += 1
                 result = tools.execute(ctx, c["name"], c["args"] if isinstance(c["args"], dict) else {})
             db.commit()
-            if not _step(db, run, {"type": "tool", "name": c["name"], "result": _clip(result)}):
+            secrets.update(action_secrets(result))
+            if not _step(db, run, {"type": "tool", "name": redact_action(c["name"], secrets),
+                                   "result": _clip(redact_action(result, secrets))}):
                 return run
             messages.append({"role": "tool", "tool_call_id": c["id"], "name": c["name"], "content": _clip(result, 6000)})
     # step budget exhausted: ask for a final answer without tools
     try:
         resp = _run_chat(db, run, agent, provider, model, system, messages + [{"role": "user", "content":
-                              "Step limit reached. Give your best final answer now without calling tools."}], [])
-        return _finish(db, run, "completed", output=resp["text"])
+                              "Step limit reached. Give your best final answer now without calling tools."}], [], secrets=secrets)
+        secrets.update(action_secrets(resp["tool_calls"]))
+        return _finish(db, run, "completed", output=redact_action(resp["text"], secrets))
     except providers.ProviderError as e:
-        return _finish(db, run, "failed", error=str(e))
+        return _finish(db, run, "failed", error=redact_action(str(e), secrets))
 
 
 def _run_chat(db: Session, run: AgentRun, agent: Agent, provider, model: str, system: str,
-              messages: list[dict], specs: list[dict]) -> dict:
+              messages: list[dict], specs: list[dict], *, secrets=()) -> dict:
     """Bound each call and account provider-reported usage against configurable USD limits.
 
     A transaction-scoped PostgreSQL lock serializes budget checks and durable reservations. Prices
@@ -482,7 +489,7 @@ def _run_chat(db: Session, run: AgentRun, agent: Agent, provider, model: str, sy
                 attempt.failure_category = "infrastructure" if transient else "provider"
             else:
                 attempt.status, attempt.failure_category = "unknown", "unexpected_error"
-            attempt.failure_reason = redact(str(exc))[:1000]
+            attempt.failure_reason = redact_action(str(exc), secrets)[:1000]
             attempt.finished_at = _db_now(db)
             attempt.verification_status = "not_applicable"
             db.commit()
@@ -544,7 +551,7 @@ def _finish(db: Session, run: AgentRun, status: str, *, output: str | None = Non
         if not valid:
             status, output, error = "failed", None, "Lifecycle smoke test did not return the required reporting format and mission/limitation fields."
     run.status, run.finished_at = status, _db_now(db)
-    run.output, run.error = (redact(output) if output else output), redact(error) if error else error
+    run.output, run.error = redact_action(output), redact_action(error)
     run.lease_owner, run.lease_expires_at = None, None
     if status != "completed":
         _mark_started_attempts_unknown(db, run.id, run.finished_at, "agent_run_failed")
@@ -557,12 +564,12 @@ def _finish(db: Session, run: AgentRun, status: str, *, output: str | None = Non
                        entity_type="agent", entity_id=agent.id, actor="system")
     if run.conversation_id and run.parent_run_id is None:
         db.add(Message(conversation_id=run.conversation_id, role="assistant", run_id=run.id,
-                       content=run.output or f"⚠ {error or status}"))
+                       content=run.output or f"⚠ {run.error or status}"))
         conv = db.get(Conversation, run.conversation_id)
         if conv:
             conv.updated_at = run.finished_at
     level = "error" if status == "failed" else "info"
-    events.log(db, f"agent.run_{status}", f"{agent.name if agent else 'Agent'} {status}" + (f": {error}" if error else ""),
+    events.log(db, f"agent.run_{status}", f"{agent.name if agent else 'Agent'} {status}" + (f": {run.error}" if run.error else ""),
                entity_type="agent_run", entity_id=run.id, actor=f"agent:{agent.slug}" if agent else "system", level=level,
                data={"tokens_in": run.tokens_in, "tokens_out": run.tokens_out, "model": run.model},
                notify=f"{agent.name} run failed" if agent and status == "failed" and settings_svc.get(db, "notifications")["on_failure"] else None)
@@ -602,11 +609,11 @@ def delegate(ctx: tools.Ctx, slug: str, task: str) -> dict:
     if not _lock_active(db, parent):
         return {"error": "parent run stopped before delegation"}
     child = AgentRun(agent_id=target.id, parent_run_id=parent.id, depth=parent.depth + 1, task_id=parent.task_id,
-                     input=redact(task), timeout_seconds=parent.timeout_seconds,
+                     input=redact_action(task), timeout_seconds=parent.timeout_seconds,
                      project_id=parent.project_id, conversation_id=parent.conversation_id)
     db.add(child)
     db.flush()
-    events.log(db, "agent.delegated", f"{ctx.agent.name} → {target.name}: {task[:120]}", entity_type="agent_run",
+    events.log(db, "agent.delegated", f"{ctx.agent.name} → {target.name}: {child.input[:120]}", entity_type="agent_run",
                entity_id=child.id, actor=ctx.actor)
     execute(db, child)  # synchronous: the parent waits for the hand-off result
     from . import graph

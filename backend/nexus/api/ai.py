@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from .. import events
 from ..db import get_db
 from ..models import Agent, AgentRun, Conversation, Message
-from ..security import redact
+from ..security import action_secrets, redact_action
 from ..services import agents, context, memory, providers, records, settings_svc
 from .common import get_or_404, router, row
 
@@ -49,16 +49,21 @@ def conversation(cid: int, db: Session = Depends(get_db)):
     runs = {x.id: x for x in db.scalars(select(AgentRun).where(AgentRun.id.in_(run_ids)))} if run_ids else {}
     active = db.scalars(select(AgentRun).where(AgentRun.conversation_id == cid, AgentRun.parent_run_id.is_(None),
                                                AgentRun.status.in_(["queued", "running"]))).all()
-    return row(c, messages=[row(m, run=_run_brief(runs.get(m.run_id))) for m in msgs],
-               active_runs=[_run_brief(x) for x in active])
+    messages = []
+    for message in msgs:
+        run = runs.get(message.run_id)
+        secrets = action_secrets(run.steps) if run else action_secrets(message.content)
+        messages.append(row(message, content=redact_action(message.content, secrets), run=_run_brief(run)))
+    return row(c, messages=messages, active_runs=[_run_brief(x) for x in active])
 
 
 def _run_brief(run: AgentRun | None):
     if not run:
         return None
+    secrets = action_secrets(run.steps)
     return {"id": run.id, "status": run.status, "model": run.model, "provider": run.provider_name,
-            "tokens_in": run.tokens_in, "tokens_out": run.tokens_out, "steps": run.steps, "context": run.context,
-            "agent_id": run.agent_id, "error": run.error}
+            "tokens_in": run.tokens_in, "tokens_out": run.tokens_out, "steps": redact_action(run.steps, secrets),
+            "context": run.context, "agent_id": run.agent_id, "error": redact_action(run.error, secrets)}
 
 
 @r.patch("/conversations/{cid}")
@@ -107,11 +112,12 @@ def send(cid: int, body: Ask, db: Session = Depends(get_db)):
         db.scalar(select(Agent).where(Agent.slug == "orchestrator"))
     if not agent:
         raise HTTPException(400, "No agent available")
+    safe_content = redact_action(body.content, action_secrets(body.content))
     if c.title == "New session":
-        c.title = body.content[:80]
+        c.title = safe_content[:80]
     if body.project_id is not None:
         c.project_id = body.project_id or None
-    db.add(Message(conversation_id=c.id, role="user", content=redact(body.content)))
+    db.add(Message(conversation_id=c.id, role="user", content=safe_content))
     db.flush()
     records.sync(db, c)
     try:

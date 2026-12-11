@@ -2,19 +2,21 @@
 Actions marked requires_approval (and any consequential tool) pause the run until the user
 approves. Events caused by workflows never trigger workflows (no loops)."""
 import asyncio
+import json
 import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from typing import NamedTuple
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import events
 from ..db import SessionLocal
-from ..models import Agent, Approval, Integration, Notification, Task, Tool, Workflow, WorkflowRun
-from ..security import decrypt
-from . import memory, records
+from ..models import Agent, Approval, Integration, Notification, Project, Task, Tool, Workflow, WorkflowRun
+from ..security import action_secrets, decrypt, encrypt, redact_action
+from . import approvals, memory, records, tools
 
 log = logging.getLogger("nexus.workflows")
 _pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="workflow")
@@ -24,6 +26,11 @@ OPS = ["equals", "not_equals", "contains", "exists"]
 
 # What an event or scheduled run carries; conditions can only test these (data.* for event details).
 PAYLOAD_FIELDS = ("type", "summary", "entity_type", "entity_id", "actor", "level", "data", "at")
+
+
+class WorkflowSelection(NamedTuple):
+    id: int
+    revision: int
 
 
 def _field(payload: dict, path: str):
@@ -45,7 +52,10 @@ def matches(conditions: list[dict], payload: dict) -> bool:
 
 def render(value, payload: dict):
     if isinstance(value, str):
-        return re.sub(r"\{\{\s*([\w.]+)\s*\}\}", lambda m: str(_field(payload, m.group(1)) or ""), value)
+        def replace(match):
+            field = _field(payload, match.group(1))
+            return "" if field is None else str(field)
+        return re.sub(r"\{\{\s*([\w.]+)\s*\}\}", replace, value)
     if isinstance(value, dict):
         return {k: render(v, payload) for k, v in value.items()}
     if isinstance(value, list):
@@ -53,46 +63,130 @@ def render(value, payload: dict):
     return value
 
 
-def _needs_approval(db: Session, action: dict) -> bool:
-    if action.get("requires_approval"):
-        return True
-    if action["type"] == "run_tool":
-        t = db.scalar(select(Tool).where(Tool.name == action.get("params", {}).get("tool")))
-        return bool(t and t.consequential)
-    return False
+def _payload(run: WorkflowRun) -> dict:
+    """Keep the API-visible event snapshot redacted and resolve actions from encrypted input."""
+    if run.trigger_payload_enc:
+        decrypted = decrypt(run.trigger_payload_enc)
+        if not decrypted:
+            raise approvals.DispatchDenied("The stored workflow trigger payload cannot be decrypted")
+        return json.loads(decrypted)
+    return run.trigger_payload or {}
 
 
-def _do(db: Session, run: WorkflowRun, action: dict, payload: dict) -> str:
-    p, actor = render(action.get("params", {}), payload), f"workflow:{run.workflow_id}"
+def _event_selects_scope(action: dict) -> bool:
+    """An event may fill action content; event-selected resources need a fresh approval."""
+    params = action.get("params", {})
+    fields = {"run_tool": ("tool", "args"), "run_agent": ("agent",), "sync_integration": ("integration_id",),
+              "create_task": ("project_id",), "update_project": ("project_id",)}.get(action.get("type"), ())
+    def templated(value):
+        if isinstance(value, str):
+            return bool(re.search(r"\{\{\s*[\w.]+\s*\}\}", value))
+        if isinstance(value, dict):
+            return any(templated(item) for item in value.values())
+        if isinstance(value, list):
+            return any(templated(item) for item in value)
+        return False
+    return any(templated(params.get(field)) for field in fields)
+
+
+def _safe_content(params: dict, fields: tuple[str, ...], secrets: set[str]) -> dict:
+    """Redact free text while leaving already-authorized identifiers and enums exact."""
+    safe = dict(params)
+    for field in fields:
+        if isinstance(safe.get(field), str):
+            safe[field] = redact_action(safe[field], secrets)
+        elif field == "tags" and isinstance(safe.get(field), list):
+            safe[field] = [redact_action(item, secrets) if isinstance(item, str) else item for item in safe[field]]
+    return safe
+
+
+def _resolve_action(db: Session, action: dict, payload: dict) -> tuple[dict, dict, bool]:
+    """Resolve parameters and authorize the target under the execution lock."""
+    action_type = action["type"]
+    p = render(action.get("params", {}), payload)
+    needs_approval = action.get("requires_approval", False)
+    target = {"type": action_type}
+    if action_type == "run_tool":
+        tool, identity = approvals.tool_target(db, p.get("tool"), p.get("args", {}), lock=True)
+        p = {"tool": tool.name, "args": p.get("args", {})}
+        target.update(identity)
+        needs_approval = needs_approval or tool.consequential
+    elif action_type == "run_agent":
+        agent = db.scalar(select(Agent).where(Agent.slug == p.get("agent")).with_for_update()
+                          .execution_options(populate_existing=True))
+        if not agent:
+            slug = redact_action(str(p.get("agent", "")))[:80]
+            raise approvals.DispatchDenied(f"Unknown agent '{slug}'")
+        if agent.status != "active" or agent.lifecycle_state != "active":
+            raise approvals.DispatchDenied("The workflow's target agent is unavailable")
+        p = {"agent": agent.slug, "prompt": p.get("prompt", "")}
+        target.update(id=agent.id, grants=approvals.agent_grants(agent))
+    elif action_type == "sync_integration":
+        integration = approvals.lock_row(db, Integration, int(p.get("integration_id", 0)))
+        if not integration or integration.status != "connected":
+            raise approvals.DispatchDenied("The workflow's target integration is unavailable")
+        p = {"integration_id": integration.id}
+        target.update(id=integration.id, kind=integration.kind,
+                      signature=approvals.digest({"config": integration.config, "credentials": integration.credentials_enc}))
+    elif action_type in ("create_task", "update_project"):
+        project_id = int(p["project_id"]) if p.get("project_id") else None
+        if (project_id or action_type == "update_project") and not approvals.lock_row(db, Project, project_id):
+            raise approvals.DispatchDenied("The workflow's target project is unavailable")
+        target["project_id"] = project_id
+        if action_type == "create_task":
+            p = {"title": p.get("title", "Workflow task")[:300], "description": p.get("description", ""),
+                 "priority": p.get("priority", "medium"), "project_id": project_id}
+        else:
+            p = {"project_id": project_id, "status": p.get("status"), "note": p.get("note")}
+    elif action_type == "create_memory":
+        p = {"title": p.get("title", "Workflow note"), "content": p.get("content", ""),
+             "type": p.get("type", "fact"), "layer": p.get("layer", "semantic"), "tags": p.get("tags", [])}
+    elif action_type == "notify":
+        p = {"title": p.get("title", "Workflow"), "body": p.get("body", "")}
+    elif action_type == "update_graphify":
+        p = {}
+    else:
+        raise approvals.DispatchDenied("Workflow action is unsupported")
+    approvals.digest(p)
+    return {"type": action_type, "params": p}, target, needs_approval
+
+
+def _do(db: Session, run: WorkflowRun, action: dict) -> str:
+    p, actor = action["params"], f"workflow:{run.workflow_id}"
+    secrets = action_secrets([p, _payload(run)])
     t = action["type"]
     if t == "create_task":
-        task = Task(title=p.get("title", "Workflow task")[:300], description=p.get("description", ""),
-                    priority=p.get("priority", "medium"), project_id=p.get("project_id") or None, created_by=actor)
+        safe_params = _safe_content(p, ("title", "description", "notes", "context"), secrets)
+        task = Task(**safe_params, created_by=actor)
         db.add(task)
         records.sync(db, task)
         events.log(db, "task.created", f"Task: {task.title}", entity_type="task", entity_id=task.id, actor=actor)
         return f"created task #{task.id}"
     if t == "create_memory":
-        m = memory.create(db, {"title": p.get("title", "Workflow note"), "content": p.get("content", ""),
-                               "type": p.get("type", "fact"), "layer": p.get("layer", "semantic"), "tags": p.get("tags", [])},
+        safe_params = _safe_content(p, ("title", "content", "tags"), secrets)
+        m = memory.create(db, safe_params,
                           actor=actor, sources=[{"source_type": "event", "detail": f"workflow run #{run.id}"}])
         return f"created memory #{m.id}"
     if t == "notify":
-        db.add(Notification(title=p.get("title", "Workflow"), body=p.get("body", ""), level="info"))
+        safe_params = _safe_content(p, ("title", "body"), secrets)
+        db.add(Notification(**safe_params, level="info"))
         return "notification sent"
     if t == "run_agent":
         from . import agents
         a = db.scalar(select(Agent).where(Agent.slug == p.get("agent")))
         if not a:
             raise ValueError(f"unknown agent '{p.get('agent')}'")
-        r = agents.start(db, a, p.get("prompt", ""))
+        prompt = _safe_content(p, ("prompt",), secrets).get("prompt", "")
+        r = agents.start(db, a, prompt)
         return f"started agent run #{r.id}"
     if t == "run_tool":
-        from . import tools
-        tool = db.scalar(select(Tool).where(Tool.name == p.get("tool")))
-        if not tool or not tool.enabled:
-            raise ValueError(f"tool '{p.get('tool')}' unavailable")
-        return str(tools.run_tool(tools.Ctx(db, None, None), tool, p.get("args", {})))[:1000]
+        tool = db.scalar(select(Tool).where(Tool.name == p["tool"]))
+        ctx = tools.Ctx(db, None, None, workflow_actor=actor)
+        tools.require_permission(ctx, tool)
+        result = tools.run_tool(ctx, tool, p["args"])
+        if tools.reported_failure(result):
+            raise tools.ReportedFailure("The workflow tool reported an execution failure")
+        return str(redact_action(result, action_secrets(p["args"]) | action_secrets(result)))[:1000]
     if t == "sync_integration":
         from . import integrations
         import json
@@ -101,14 +195,14 @@ def _do(db: Session, run: WorkflowRun, action: dict, payload: dict) -> str:
             raise ValueError("integration not found")
         return f"synced {integrations.sync(db, i, json.loads(decrypt(i.credentials_enc) or '{}'))} items"
     if t == "update_project":
-        from ..models import Project
         proj = db.get(Project, int(p.get("project_id") or 0))
         if not proj:
             raise ValueError("project not found")
         if p.get("status"):
             proj.status = p["status"]
-        if p.get("note"):
-            proj.notes = f"{proj.notes}\n{p['note']}".strip()
+        safe_note = _safe_content(p, ("note",), secrets).get("note")
+        if safe_note:
+            proj.notes = f"{proj.notes}\n{safe_note}".strip()
         records.sync(db, proj)
         events.log(db, "project.updated", f"Project updated by workflow: {proj.name}", entity_type="project", entity_id=proj.id, actor=actor)
         return f"updated project #{proj.id}"
@@ -120,47 +214,79 @@ def _do(db: Session, run: WorkflowRun, action: dict, payload: dict) -> str:
     raise ValueError(f"unknown action type '{t}'")
 
 
-def advance(db: Session, run: WorkflowRun) -> WorkflowRun:
-    """Execute actions from run.next_action until done, failed, or an approval gate."""
-    wf = db.get(Workflow, run.workflow_id)
-    while run.next_action < len(wf.actions):
-        action = wf.actions[run.next_action]
-        approved = any(e.get("approved_action") == run.next_action for e in run.log)
-        if _needs_approval(db, action) and not approved:
-            ap = Approval(kind="workflow_action", title=f"Workflow '{wf.name}': {action['type']}", requested_by=f"workflow:{wf.id}",
-                          payload={"action": action, "index": run.next_action}, workflow_run_id=run.id)
-            db.add(ap)
-            db.flush()
-            run.status = "waiting_approval"
-            run.log = [*run.log, {"action": run.next_action, "status": "waiting_approval", "approval_id": ap.id}]
-            events.log(db, "approval.requested", ap.title, entity_type="approval", entity_id=ap.id,
-                       actor=f"workflow:{wf.id}", notify="Workflow needs approval")
+def advance(db: Session, run: WorkflowRun | None) -> WorkflowRun | None:
+    """Execute admitted steps in order and pause for an explicit decision when required."""
+    if run is None:
+        return None
+    run_id, workflow_id = run.id, run.workflow_id
+    while True:
+        policy = approvals.dispatch_policy(db)
+        wf = approvals.lock_row(db, Workflow, workflow_id)
+        run = approvals.lock_row(db, WorkflowRun, run_id)
+        if not run or run.status != "running":
             db.commit()
             return run
+        if not wf or not wf.enabled or wf.revision != run.workflow_revision or policy.get("execution_stopped"):
+            run.status, run.error, run.finished_at = "blocked", "Workflow execution is no longer authorized", datetime.now(timezone.utc)
+            db.commit()
+            return run
+        if run.next_action >= len(wf.actions):
+            run.status, run.finished_at = "completed", datetime.now(timezone.utc)
+            events.log(db, "workflow.completed", f"Workflow '{wf.name}' completed", entity_type="workflow", entity_id=wf.id,
+                       actor=f"workflow:{wf.id}")
+            db.commit()
+            return run
+        raw_action = wf.actions[run.next_action]
+        source_payload = run.trigger_payload or {}
         try:
-            msg = _do(db, run, action, run.trigger_payload)
-            run.log = [*run.log, {"action": run.next_action, "type": action["type"], "status": "ok", "result": msg}]
-            run.next_action += 1
-            db.commit()  # a later failure must not undo actions that already ran
+            event_scoped = wf.trigger.get("type") == "event" and _event_selects_scope(raw_action)
+            source_payload = _payload(run)
+            action, target, needs_approval = _resolve_action(db, raw_action, source_payload)
+            needs_approval = needs_approval or event_scoped
+            if needs_approval:
+                binding = {"principal": {"type": "workflow", "id": wf.id}, "workflow_revision": wf.revision,
+                           "workflow_run_id": run.id, "index": run.next_action, "action": action, "target": target}
+                preview = {**binding, "target": {k: v for k, v in target.items() if k not in ("signature", "grants")}}
+                ap = approvals.request(db, kind="workflow_action", title=f"Workflow '{wf.name}': {action['type']}",
+                                       actor=f"workflow:{wf.id}", binding=binding, preview=preview, workflow_run_id=run.id)
+                run.status = "waiting_approval"
+                run.log = [*run.log, {"action": run.next_action, "status": "waiting_approval", "approval_id": ap.id}]
+                db.commit()
+                return run
+            execute_step(db, run, action)
+            db.commit()
         except Exception as e:
             db.rollback()
-            run = db.get(WorkflowRun, run.id)
-            run.log = [*run.log, {"action": run.next_action, "type": action["type"], "status": "error", "error": str(e)[:500]}]
-            run.status, run.error, run.finished_at = "failed", str(e)[:500], datetime.now(timezone.utc)
-            events.log(db, "workflow.failed", f"Workflow '{wf.name}' failed: {e}", entity_type="workflow", entity_id=wf.id,
-                       actor=f"workflow:{wf.id}", level="error", notify="Workflow failed")
+            run = approvals.lock_row(db, WorkflowRun, run_id)
+            if run:
+                # The encrypted source can be unreadable (for example after a key
+                # rotation). Record a terminal generic failure from the safe view;
+                # never try to decrypt again while handling the decrypt failure.
+                error = redact_action(str(e), action_secrets([raw_action, source_payload]))[:500]
+                run.log = [*run.log, {"action": run.next_action, "type": raw_action["type"], "status": "error", "error": error}]
+                run.status, run.error, run.finished_at = "failed", error, datetime.now(timezone.utc)
+                events.log(db, "workflow.failed", f"Workflow failed: {error}", entity_type="workflow", entity_id=workflow_id,
+                           actor=f"workflow:{workflow_id}", level="error", notify="Workflow failed")
             db.commit()
             return run
-    run.status, run.finished_at = "completed", datetime.now(timezone.utc)
-    events.log(db, "workflow.completed", f"Workflow '{wf.name}' completed", entity_type="workflow", entity_id=wf.id,
-               actor=f"workflow:{wf.id}")
-    db.commit()
-    return run
 
 
-def trigger(db: Session, wf: Workflow, payload: dict) -> WorkflowRun:
-    run = WorkflowRun(workflow_id=wf.id, trigger_payload=payload)
+def trigger(db: Session, selected: WorkflowSelection | Workflow, payload: dict) -> WorkflowRun:
+    workflow_id, selected_revision = selected.id, selected.revision
+    policy = approvals.dispatch_policy(db)
+    wf = approvals.lock_row(db, Workflow, workflow_id)
+    if wf is None:
+        raise approvals.DispatchDenied("Workflow is unavailable")
+    run = WorkflowRun(workflow_id=wf.id, workflow_revision=selected_revision,
+                      trigger_payload=redact_action(payload, action_secrets(payload)),
+                      trigger_payload_enc=encrypt(json.dumps(payload, ensure_ascii=False, separators=(",", ":"))))
     db.add(run)
+    if wf.revision != selected_revision or not wf.enabled or policy.get("execution_stopped"):
+        run.status, run.finished_at = "blocked", datetime.now(timezone.utc)
+        run.error = ("Workflow definition changed before dispatch" if wf.revision != selected_revision else
+                     "Workflow execution is paused")
+        db.commit()
+        return run
     wf.last_run_at = datetime.now(timezone.utc)
     if not matches(wf.conditions, payload):
         run.status, run.finished_at = "skipped", datetime.now(timezone.utc)
@@ -171,17 +297,44 @@ def trigger(db: Session, wf: Workflow, payload: dict) -> WorkflowRun:
     return advance(db, run)
 
 
-def resume_after_approval(db: Session, ap: Approval) -> None:
-    run = db.get(WorkflowRun, ap.workflow_run_id)
-    if not run or run.status != "waiting_approval":
-        return
-    if ap.status == "approved":
-        run.status = "running"
-        run.log = [*run.log, {"approved_action": ap.payload["index"]}]
-        advance(db, run)
-    else:
-        run.status, run.finished_at, run.error = "rejected", datetime.now(timezone.utc), "action rejected by user"
-        db.commit()
+def _awaits_approval(run: WorkflowRun | None, ap: Approval) -> bool:
+    return bool(run and run.status == "waiting_approval" and run.log
+                and run.log[-1].get("approval_id") == ap.id and run.log[-1].get("action") == run.next_action)
+
+
+def authorize_approval(db: Session, ap: Approval, binding: dict) -> tuple[WorkflowRun, dict]:
+    principal = binding["principal"]
+    wf = approvals.lock_row(db, Workflow, principal["id"])
+    run = approvals.lock_row(db, WorkflowRun, ap.workflow_run_id)
+    if not _awaits_approval(run, ap) or run.id != binding["workflow_run_id"] or run.next_action != binding["index"]:
+        raise approvals.DispatchDenied("The workflow run is no longer waiting for this approval")
+    if (principal["type"] != "workflow" or not wf or not wf.enabled or wf.id != run.workflow_id
+            or wf.revision != binding["workflow_revision"] or wf.revision != run.workflow_revision
+            or run.next_action >= len(wf.actions)):
+        raise approvals.DispatchDenied("The workflow definition has changed. Request a new approval.")
+    action, target, _ = _resolve_action(db, wf.actions[run.next_action], _payload(run))
+    if approvals.digest([action, target]) != approvals.digest([binding["action"], binding["target"]]):
+        raise approvals.DispatchDenied("The resolved workflow action or target has changed")
+    return run, binding["action"]
+
+
+def execute_step(db: Session, run: WorkflowRun, action: dict) -> str:
+    msg = _do(db, run, action)
+    run.log = [*run.log, {"action": run.next_action, "type": action["type"], "status": "ok", "result": redact_action(msg)}]
+    run.next_action += 1
+    run.status = "running"
+    return msg
+
+
+def stop_after_approval(db: Session, ap: Approval, state: str, reason: str) -> None:
+    run = approvals.lock_row(db, WorkflowRun, ap.workflow_run_id)
+    if _awaits_approval(run, ap):
+        run.status, run.finished_at, run.error = state, datetime.now(timezone.utc), reason
+        run.log = [*run.log, {"action": run.next_action, "status": state, "approval_id": ap.id, "error": reason}]
+
+
+def reject_approval(db: Session, ap: Approval) -> None:
+    stop_after_approval(db, ap, "rejected", "Action rejected by user")
 
 
 # ---------- event + schedule triggers ----------
@@ -199,7 +352,7 @@ def _event_worker(ev: dict) -> None:
             if wf.trigger.get("type") == "event" and pattern and (
                     ev["type"] == pattern or (pattern.endswith("*") and ev["type"].startswith(pattern[:-1]))):
                 try:
-                    trigger(db, wf, ev)
+                    trigger(db, WorkflowSelection(wf.id, wf.revision), ev)
                 except Exception:
                     log.exception("workflow %s failed on event", wf.id)
                     db.rollback()
@@ -249,12 +402,16 @@ def run_due() -> int:
     with SessionLocal() as db:
         notify_deadlines(db)
         archive_expired(db)
+        if approvals.dispatch_policy(db).get("execution_stopped"):
+            return n
+        db.commit()
         now = datetime.now(timezone.utc)
         for wf in db.scalars(select(Workflow).where(Workflow.enabled)):
             every = (wf.trigger or {}).get("every_minutes")
             if wf.trigger.get("type") == "schedule" and every and (
                     not wf.last_run_at or wf.last_run_at + timedelta(minutes=float(every)) <= now):
-                trigger(db, wf, {"type": "schedule", "at": now.isoformat(), "summary": f"Scheduled run of {wf.name}"})
+                trigger(db, WorkflowSelection(wf.id, wf.revision), {"type": "schedule", "at": now.isoformat(),
+                                                                    "summary": f"Scheduled run of {wf.name}"})
                 n += 1
     return n
 

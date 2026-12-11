@@ -4,10 +4,11 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..security import current_user
+from ..models import ActivityEvent, AgentRun, Approval, ToolExecution, WorkflowRun
+from ..security import action_secrets, current_user, redact_action
 from ..services import naming
 
-SECRET_COLUMNS = {"api_key_enc", "credentials_enc", "env_enc", "password_hash", "tsv", "embedding"}
+SECRET_COLUMNS = {"api_key_enc", "credentials_enc", "env_enc", "binding_enc", "trigger_payload_enc", "password_hash", "tsv", "embedding"}
 
 
 def router(prefix: str, tag: str) -> APIRouter:
@@ -17,6 +18,25 @@ def router(prefix: str, tag: str) -> APIRouter:
 
 def row(obj, **extra) -> dict[str, Any]:
     d = {c.key: getattr(obj, c.key) for c in obj.__table__.columns if c.key not in SECRET_COLUMNS}
+    if isinstance(obj, Approval):
+        secrets = action_secrets(obj.payload) | action_secrets(obj.result)
+        for column in ("title", "payload", "result"):
+            d[column] = redact_action(d[column], secrets)
+    if isinstance(obj, AgentRun):
+        secrets = action_secrets(obj.steps)
+        for column in ("steps", "input", "output", "error", "retry_evidence"):
+            d[column] = redact_action(d[column], secrets)
+    if isinstance(obj, ToolExecution):
+        secrets = action_secrets(obj.args) | action_secrets(obj.result)
+        for column in ("args", "result", "error"):
+            d[column] = redact_action(d[column], secrets)
+    if isinstance(obj, WorkflowRun):
+        secrets = action_secrets(obj.trigger_payload) | action_secrets(obj.log)
+        for column in ("trigger_payload", "log", "error"):
+            d[column] = redact_action(d[column], secrets)
+    if isinstance(obj, ActivityEvent) and obj.type.startswith(("agent.", "tool.", "approval.")):
+        secrets = action_secrets(obj.data)
+        d["summary"], d["data"] = redact_action(obj.summary, secrets), redact_action(obj.data, secrets)
     d.update(extra)
     if isinstance(obj, naming.TYPES):  # every record says whether its title was corrected, and why
         d.setdefault("naming", naming.result_for(obj))

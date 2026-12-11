@@ -28,7 +28,7 @@ export default function Settings() {
         <div className="min-w-0 space-y-6">
           {s.isLoading ? <Loading /> : s.isError ? <ErrorState error={s.error} /> : <>
             {tab === 'general' && <Group k="general" s={s.data} title="Workspace" fields={[['workspace_name', 'Workspace name', 'text'], ['owner_name', 'Your name (used in greetings)', 'text']]} />}
-            {tab === 'providers' && <><Providers /><Routing s={s.data} /></>}
+            {tab === 'providers' && <><Providers /><Routing s={s.data} /><FishAudioVoice /></>}
             {tab === 'memory' && <><Group k="memory" s={s.data} title="Memory" fields={[
               ['auto_extract', 'Automatically extract memories from completed agent runs', 'bool', 'Extracted facts are deduplicated and, by default, queued for your review.'],
               ['agent_writes_require_approval', 'Agent-written memories need my approval', 'bool'], ['auto_episodic', 'Keep a history of agent jobs and completed tasks', 'bool', 'Shown under Memory → “Automatic activity history”.'],
@@ -54,6 +54,36 @@ export default function Settings() {
       </div>
     </>
   )
+}
+
+function FishAudioVoice() {
+  const q = useQuery({ queryKey: ['voice-config'], queryFn: () => api.get('/voice/config') })
+  const qc = useQueryClient()
+  const toast = useToast()
+  const [key, setKey] = useState('')
+  const [enabled, setEnabled] = useState(false)
+  const [autoSpeak, setAutoSpeak] = useState(false)
+  useEffect(() => { if (q.data) { setEnabled(q.data.enabled); setAutoSpeak(q.data.auto_speak) } }, [q.data])
+  const save = useMutation({
+    mutationFn: () => api.put('/voice/config', { enabled, auto_speak: autoSpeak, api_key: key || null }),
+    onSuccess: result => { setKey(''); qc.setQueryData(['voice-config'], result); toast('Fish Audio settings saved') },
+    onError: (e: Error) => toast(e.message, 'error'),
+  })
+  if (q.isLoading) return <Card><Loading /></Card>
+  if (q.isError) return <Card><ErrorState error={q.error} /></Card>
+  return <Card>
+    <SectionTitle>Fish Audio speech</SectionTitle>
+    <p className="mb-4 text-[12.5px] text-muted">When enabled, reply text is sent to Fish Audio to generate speech. The API key is encrypted at rest and never returned to the browser. Audio is played in this session and is not saved.</p>
+    <div className="space-y-4">
+      <Field label="Fish Audio API key" hint={q.data.has_key ? 'A key is saved. Leave blank to keep it.' : 'Stored encrypted on this server.'}>
+        <Input type="password" autoComplete="new-password" value={key} onChange={e => setKey(e.target.value)} className="max-w-md" placeholder={q.data.has_key ? 'Saved' : 'Paste API key'} />
+      </Field>
+      <Toggle checked={enabled} onChange={setEnabled} label="Enable Fish Audio text-to-speech" hint="Enabling sends selected assistant replies to Fish Audio for synthesis." />
+      <Toggle checked={autoSpeak} onChange={setAutoSpeak} label="Automatically speak new replies" hint="You can also play any reply with its Read aloud button." />
+      <p className="text-[12px] text-muted">Assigned voices: J.A.R.V.I.S. and V.I.S.I.O.N. share one model; E.D.I.T.H., F.R.I.D.A.Y., K.A.R.E.N. and U.L.T.R.O.N. have their own. S.E.N.T.R.Y. and D.U.M-E. have no voice assigned yet.</p>
+      <Button size="sm" variant="primary" loading={save.isPending} onClick={() => save.mutate()}>Save voice settings</Button>
+    </div>
+  </Card>
 }
 
 function Group({ k, s, title, fields }: { k: string; s: any; title: string; fields: [string, string, 'text' | 'number' | 'bool', string?][] }) {

@@ -24,4 +24,6 @@ Use the Fish Audio output stream as the source for speaking state and, when avai
 
 ## Current implementation status
 
-The current `Hologram` canvas in `frontend/src/components/Hud.tsx` draws static orbital geometry. The frontend currently reports voice as unavailable, so there is no playback event or audio-level signal to drive speaking animation yet. The motion design above is the approved reference for the later TTS integration; this note does not imply that audio playback is already wired up.
+The `Hologram` canvas in `frontend/src/components/Hud.tsx` keeps its existing orbital geometry. Fish Audio playback now publishes its actual audio level; the matching agent hologram makes a small level-reactive rotation and glow only while playback is active. Reduced-motion preferences suppress those changes. The conversation UI offers explicit Read aloud and Stop controls, with a separate opt-in for automatically speaking new replies. The supplied references remain the visual guide.
+
+Research note: the source material supports responsive, command-driven orbital interfaces, but does not establish literal lip-sync or rotation tied to loudness. Audio-reactive movement here is a product interpretation inspired by the visual language, not a claim about a canonical film effect.

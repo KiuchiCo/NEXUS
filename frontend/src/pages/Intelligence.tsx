@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { BookmarkPlus, ChevronDown, Copy, Eye, History, ListChecks, Loader2, MessageSquarePlus, RotateCcw, Send, Sparkles, Square, Trash2, Wrench } from 'lucide-react'
+import { AudioLines, BookmarkPlus, ChevronDown, Copy, Eye, History, ListChecks, Loader2, MessageSquarePlus, RotateCcw, Send, Sparkles, Square, Trash2, Wrench } from 'lucide-react'
 import { api } from '../lib/api'
 import { availableAgent, hudAccent, isSynth, type RegistryAgent } from '../lib/agentIdentity'
 import { useSummoning } from '../lib/useSummoning'
@@ -10,6 +10,7 @@ import { Elapsed, progressText } from './Home'
 import { ActionCentre, BriefingPanel, PlannerDialog, ResumeDialog, useActionState } from '../components/Intel'
 import { ago, hrefFor, md } from '../lib/format'
 import { Badge, Button, cx, Dialog, EmptyState, Field, IconButton, Input, Loading, Select, StatusBadge, Toggle, useToast } from '../components/ui'
+import { speak } from '../lib/voice'
 
 export default function Intelligence() {
   const { id } = useParams()
@@ -113,6 +114,7 @@ function Conversation({ id }: { id: number }) {
   const conv = useQuery({ queryKey: ['conversation', id], queryFn: () => api.get(`/ai/conversations/${id}`),
     refetchInterval: q => (q.state.data?.active_runs?.length ? 2000 : false) })
   const agents = useQuery({ queryKey: ['agents'], queryFn: () => api.get<RegistryAgent[]>('/agents') })
+  const voiceConfig = useQuery({ queryKey: ['voice-config'], queryFn: () => api.get('/voice/config') })
   const currentAgent = agents.data?.find(agent => agent.id === conv.data?.agent_id)
   const currentSlug = currentAgent?.slug ?? 'orchestrator'
   const summoning = useSummoning(currentSlug)
@@ -139,6 +141,17 @@ function Conversation({ id }: { id: number }) {
   const msgs = conv.data?.messages ?? []
   const active = conv.data?.active_runs ?? []
   useEffect(() => { bottom.current?.scrollIntoView?.({ block: 'nearest' }) }, [msgs.length, active.length])
+  const lastAutoSpoken = useRef<number | null>(null)
+  useEffect(() => {
+    const latest = [...msgs].reverse().find((m: any) => m.role === 'assistant')
+    if (lastAutoSpoken.current === null) { lastAutoSpoken.current = latest?.id ?? 0; return }
+    if (!latest || latest.id === lastAutoSpoken.current) return
+    lastAutoSpoken.current = latest.id
+    if (voiceConfig.data?.enabled && voiceConfig.data?.auto_speak) {
+      speak(latest.content, latest.run?.agent_id ? (agents.data?.find(a => a.id === latest.run.agent_id)?.slug ?? currentSlug) : currentSlug)
+        .catch((e: Error) => toast(e.message, 'error'))
+    }
+  }, [msgs, voiceConfig.data, agents.data, currentSlug, toast])
 
   function sendText() {
     if (!text.trim() || send.isPending || summoning.busy) return
@@ -183,7 +196,7 @@ function Conversation({ id }: { id: number }) {
               </div>
             </div>
           )}
-          {msgs.map((m: any) => <MessageView key={m.id} m={m} convId={id} agents={agents.data ?? []} />)}
+          {msgs.map((m: any) => <MessageView key={m.id} m={m} convId={id} agents={agents.data ?? []} voiceEnabled={!!voiceConfig.data?.enabled} />)}
           {active.map((r: any) => <LiveRun key={r.id} runId={r.id} onCancel={() => cancel.mutate(r.id)} />)}
           <div ref={bottom} />
         </div>
@@ -220,7 +233,7 @@ function Conversation({ id }: { id: number }) {
   )
 }
 
-function MessageView({ m, convId, agents }: { m: any; convId: number; agents: any[] }) {
+function MessageView({ m, convId, agents, voiceEnabled }: { m: any; convId: number; agents: any[]; voiceEnabled: boolean }) {
   const toast = useToast()
   const [open, setOpen] = useState(false)
   const [remember, setRemember] = useState(false)
@@ -229,6 +242,7 @@ function MessageView({ m, convId, agents }: { m: any; convId: number; agents: an
   }
   const r = m.run
   const agent = agents.find(a => a.id === r?.agent_id)
+  const slug = agent?.slug ?? 'orchestrator'
   const tools = (r?.steps ?? []).filter((s: any) => s.type === 'tool')
   return (
     <div className="group">
@@ -243,6 +257,7 @@ function MessageView({ m, convId, agents }: { m: any; convId: number; agents: an
           {r.context?.hits?.length ?? 0} sources · {tools.length} tool calls · {(r.tokens_in + r.tokens_out).toLocaleString()} tokens
         </Button>}
         <Button size="sm" variant="ghost" icon={<BookmarkPlus className="size-3.5" />} onClick={() => setRemember(true)}>Remember</Button>
+        {voiceEnabled && <Button size="sm" variant="ghost" icon={<AudioLines className="size-3.5" />} onClick={() => speak(m.content, slug).catch((e: Error) => toast(e.message, 'error'))}>Read aloud</Button>}
         <Button size="sm" variant="ghost" icon={<Copy className="size-3.5" />} onClick={() => navigator.clipboard.writeText(m.content).then(() => toast('Copied'))}>Copy</Button>
         {r?.status === 'failed' && <Link to={`/agents/${r.agent_id}?run=${r.id}`} className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[12.5px] text-ink-2 hover:bg-sunken hover:text-ink"><RotateCcw className="size-3.5" />Review and revise retry</Link>}
       </div>

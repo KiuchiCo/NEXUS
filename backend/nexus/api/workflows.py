@@ -8,7 +8,8 @@ from sqlalchemy.orm import Session
 from .. import events
 from ..db import get_db
 from ..models import Agent, Approval, Workflow, WorkflowRun
-from ..services import agents, tools, workflows as svc
+from ..security import action_secrets, current_user, redact_action
+from ..services import agents, approvals, workflows as svc
 from .common import get_or_404, router, row
 
 r = router("workflows", "workflows")
@@ -104,9 +105,14 @@ def detail(wid: int, db: Session = Depends(get_db)):
 @r.put("/{wid}")
 def update(wid: int, body: WorkflowIn, db: Session = Depends(get_db)):
     _validate(body)
-    w = get_or_404(db, Workflow, wid)
-    for k, v in {**body.model_dump(), "actions": [a.model_dump() for a in body.actions]}.items():
+    w = approvals.lock_row(db, Workflow, wid)
+    if not w:
+        raise HTTPException(404, f"Workflow {wid} not found")
+    changes = {k: v for k, v in body.model_dump().items() if getattr(w, k) != v}
+    for k, v in changes.items():
         setattr(w, k, v)
+    if changes:
+        w.revision += 1
     db.commit()
     return row(w)
 
@@ -114,8 +120,12 @@ def update(wid: int, body: WorkflowIn, db: Session = Depends(get_db)):
 @r.post("/{wid}/run")
 def run_now(wid: int, db: Session = Depends(get_db)):
     w = get_or_404(db, Workflow, wid)
-    run = svc.trigger(db, w, {"type": "manual", "summary": f"Manual run of {w.name}",
-                              "at": datetime.now(timezone.utc).isoformat()})
+    try:
+        run = svc.trigger(db, svc.WorkflowSelection(w.id, w.revision),
+                          {"type": "manual", "summary": f"Manual run of {w.name}",
+                           "at": datetime.now(timezone.utc).isoformat()})
+    except approvals.DispatchDenied as exc:
+        raise HTTPException(409, str(exc)) from exc
     return row(run)
 
 
@@ -130,57 +140,63 @@ def delete(wid: int, db: Session = Depends(get_db)):
 # ---------------- approvals ----------------
 
 @approvals_r.get("")
-def list_approvals(status: str | None = "pending", db: Session = Depends(get_db)):
+def list_approvals(status: str | None = "pending", dispatch_state: str | None = None, db: Session = Depends(get_db)):
     q = select(Approval).order_by(Approval.created_at.desc()).limit(100)
     if status:
         q = q.where(Approval.status == status)
+    if dispatch_state:
+        q = q.where(Approval.dispatch_state == dispatch_state)
     return [row(a) for a in db.scalars(q)]
 
 
-def _decide(db: Session, ap: Approval, status: str) -> Approval:
-    if ap.status != "pending":
-        raise HTTPException(400, "Approval already decided")
-    ap.status, ap.decided_at = status, datetime.now(timezone.utc)
-    events.log(db, f"approval.{status}", f"{ap.title} — {status}", entity_type="approval", entity_id=ap.id, actor="user")
-    if ap.kind == "tool_call" and status == "approved":
-        agent = db.get(Agent, ap.payload.get("agent_id"))
-        tool = db.scalar(select(tools.Tool).where(tools.Tool.name == ap.payload["tool"]))
-        try:
-            if not tool or not tool.enabled:
-                raise ValueError("tool is no longer available")
-            ap.result = {"ok": True, "result": tools.run_tool(tools.Ctx(db, agent, None), tool, ap.payload.get("args", {}))}
-        except Exception as e:
-            ap.result = {"ok": False, "error": str(e)[:500]}
-        db.commit()
-    elif ap.kind == "workflow_action":
-        db.commit()
-        svc.resume_after_approval(db, ap)
-    else:
-        db.commit()
-    return ap
+@approvals_r.get("/{aid}")
+def approval_detail(aid: int, db: Session = Depends(get_db)):
+    return row(get_or_404(db, Approval, aid))
+
+
+def _decide(db: Session, aid: int, status: str, user_id: int) -> Approval:
+    ap = approvals.lock_row(db, Approval, aid)
+    if not ap:
+        raise HTTPException(404, f"Approval {aid} not found")
+    try:
+        return approvals.decide(db, ap, status, user_id)
+    except approvals.AlreadyDecided as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @approvals_r.post("/{aid}/approve")
-def approve(aid: int, db: Session = Depends(get_db)):
-    return row(_decide(db, get_or_404(db, Approval, aid), "approved"))
+def approve(aid: int, db: Session = Depends(get_db), user=Depends(current_user)):
+    return row(_decide(db, aid, "approved", user.id))
 
 
 @approvals_r.post("/{aid}/reject")
-def reject(aid: int, db: Session = Depends(get_db)):
-    return row(_decide(db, get_or_404(db, Approval, aid), "rejected"))
+def reject(aid: int, db: Session = Depends(get_db), user=Depends(current_user)):
+    return row(_decide(db, aid, "rejected", user.id))
+
+
+@approvals_r.post("/{aid}/dispatch")
+def dispatch(aid: int, db: Session = Depends(get_db), user=Depends(current_user)):
+    """Resume an approved receipt that has never had a dispatch claim."""
+    ap = get_or_404(db, Approval, aid)
+    if ap.decided_by_user_id != user.id or ap.status != "approved":
+        raise HTTPException(409, "This approval cannot be dispatched")
+    return row(approvals.dispatch_ready(db, aid))
 
 
 @approvals_r.post("/{aid}/review")
 def security_review(aid: int, db: Session = Depends(get_db)):
     """Ask the Security Agent to assess a pending action before the user decides."""
     ap = get_or_404(db, Approval, aid)
+    if ap.status != "pending":
+        raise HTTPException(409, "Approval already decided")
     sec = db.scalar(select(Agent).where(Agent.slug == "security"))
     if not sec:
         raise HTTPException(400, "Security Agent not found")
     import json
     try:
+        preview = redact_action(ap.payload, action_secrets(ap.payload))
         run = agents.start(db, sec, f"Review this pending action and recommend approve or reject.\nTitle: {ap.title}\n"
-                                    f"Requested by: {ap.requested_by}\nPayload: {json.dumps(ap.payload)[:3000]}")
+                                    f"Requested by: {ap.requested_by}\nPayload: {json.dumps(preview)[:3000]}")
     except ValueError as e:
         raise HTTPException(400, str(e))
     return {"run_id": run.id}

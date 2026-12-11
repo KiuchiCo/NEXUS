@@ -1,8 +1,11 @@
 import { useEffect, useRef } from 'react'
 import { AudioLines, ChevronRight } from 'lucide-react'
 import { Link, useLocation } from 'react-router-dom'
+import type { CSSProperties } from 'react'
+import { Button } from './ui'
 import { identity, voiceAssignment } from '../lib/agentIdentity'
 import './hud.css'
+import { stopSpeech, useVoiceState } from '../lib/voice'
 
 const SIZE = 480
 const CENTRE = 240
@@ -98,13 +101,17 @@ function drawCore(canvas: HTMLCanvasElement, color: string, glow: string, slug: 
 
 export function Hologram({ slug = 'orchestrator', compact = false }: { slug?: string; compact?: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null)
+  const voice = useVoiceState()
   const { color, glow, Icon } = identity(slug)
   useEffect(() => {
     if (canvas.current) drawCore(canvas.current, color, glow, slug)
   }, [color, glow, slug])
   return (
-    <div className={`hud-hologram${compact ? ' hud-hologram-compact' : ''}`} aria-hidden="true">
-      <div className="hud-orbit">
+    <div className={`hud-hologram${compact ? ' hud-hologram-compact' : ''}${voice.speaking && voice.agentSlug === slug ? ' hud-hologram-speaking' : ''}`} aria-hidden="true">
+      <div className="hud-orbit" style={{
+        transform: voice.speaking && voice.agentSlug === slug ? `rotate(${voice.level * 3}deg) scale(${1 + voice.level * .018})` : undefined,
+        filter: voice.speaking && voice.agentSlug === slug ? `drop-shadow(0 0 ${8 + voice.level * 18}px ${glow})` : undefined,
+      } as CSSProperties}>
         <canvas ref={canvas} width={SIZE} height={SIZE} />
         {slug !== 'orchestrator' && <Icon className="hud-core-emblem" strokeWidth={1} />}
       </div>
@@ -121,13 +128,17 @@ export function HandoverNotice() {
 }
 
 export function VoiceStatus({ slug = 'orchestrator' }: { slug?: string }) {
+  const voice = useVoiceState()
   return (
-    <details className="hud-voice text-xs text-muted">
-      <summary className="flex cursor-pointer items-center gap-2 py-2">
-        <AudioLines aria-hidden="true" className="size-4" /> Voice unavailable
-      </summary>
-      <p className="mb-2">{voiceAssignment(slug)} · Fish Audio selected for text-to-speech. Microphone is off.</p>
-    </details>
+    <div className="flex flex-wrap items-center gap-x-2">
+      <details className="hud-voice text-xs text-muted">
+        <summary className="flex cursor-pointer items-center gap-2 py-2">
+          <AudioLines aria-hidden="true" className="size-4" /> {voice.speaking && voice.agentSlug === slug ? 'Speaking' : 'Fish Audio voice'}
+        </summary>
+        <p className="mb-2">{voiceAssignment(slug)} · Fish Audio text-to-speech. Microphone is off.</p>
+      </details>
+      {voice.speaking && <Button size="sm" variant="ghost" onClick={stopSpeech}>Stop speaking</Button>}
+    </div>
   )
 }
 

@@ -74,6 +74,7 @@
   }
 }
 
+.hud-orbit { transition: transform 90ms linear, filter 90ms linear; }
 .hud-hologram {
   display: grid;
   place-items: center;
@@ -147,3 +148,7 @@
   color: #101016;
 }
 .hud-command button:disabled { opacity: .55; }
+@media (prefers-reduced-motion: reduce) {
+  .hud-orbit { animation: none; transition: none; }
+  .hud-hologram-speaking .hud-orbit { transform: none !important; filter: none !important; }
+}

@@ -10,9 +10,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import events
-from ..models import Agent, AgentRun, Approval, Decision, Document, Memory, Notification, Project, Task, Tool, ToolExecution
-from ..security import redact
-from . import context, graph, indexing, memory, records, settings_svc
+from ..models import Agent, AgentRun, Decision, Document, Memory, Notification, Project, Task, Tool, ToolExecution
+from ..security import action_secrets, redact_action
+from . import approvals, context, graph, indexing, memory, records, settings_svc
 
 
 @dataclass
@@ -20,14 +20,23 @@ class Ctx:
     db: Session
     agent: Agent | None
     run: AgentRun | None
+    workflow_actor: str | None = None
 
     @property
     def actor(self) -> str:
-        return f"agent:{self.agent.slug}" if self.agent else "user"
+        return f"agent:{self.agent.slug}" if self.agent else self.workflow_actor or "user"
 
 
 class ToolDenied(Exception):
     pass
+
+
+class ReportedFailure(Exception):
+    pass
+
+
+def reported_failure(result) -> bool:
+    return isinstance(result, dict) and bool(result.get("error") or result.get("is_error") is True)
 
 
 def _obj(props: dict, required: list[str] | None = None) -> dict:
@@ -94,39 +103,40 @@ def specs_for(db: Session, agent: Agent) -> list[dict]:
             if not t.permission or t.permission in agent.permissions]
 
 
+def require_permission(ctx: Ctx, tool: Tool | None) -> None:
+    if not tool or not tool.enabled:
+        raise ToolDenied("Tool is unavailable")
+    if ctx.agent:
+        if tool.name not in (ctx.agent.tools or []):
+            raise ToolDenied(f"agent '{ctx.agent.slug}' is not allowed to use '{tool.name}'")
+        if tool.permission and tool.permission not in (ctx.agent.permissions or []):
+            raise ToolDenied(f"agent '{ctx.agent.slug}' lacks permission '{tool.permission}'")
+
+
 def execute(ctx: Ctx, name: str, args: dict) -> dict:
     db, t0 = ctx.db, time.time()
     tool = db.scalar(select(Tool).where(Tool.name == name))
-    log = ToolExecution(tool_name=name, run_id=ctx.run.id if ctx.run else None,
-                        agent_id=ctx.agent.id if ctx.agent else None, args=json.loads(redact(json.dumps(args))))
+    secrets = action_secrets(args)
+    log = ToolExecution(tool_name=tool.name if tool else "unregistered tool", run_id=ctx.run.id if ctx.run else None,
+                        agent_id=ctx.agent.id if ctx.agent else None, args=redact_action(args, secrets))
     try:
-        if not tool or not tool.enabled:
-            raise ToolDenied(f"tool '{name}' is not available")
-        if ctx.agent:
-            if name not in (ctx.agent.tools or []):
-                raise ToolDenied(f"agent '{ctx.agent.slug}' is not allowed to use '{name}'")
-            if tool.permission and tool.permission not in ctx.agent.permissions:
-                raise ToolDenied(f"agent '{ctx.agent.slug}' lacks permission '{tool.permission}'")
+        require_permission(ctx, tool)
         if tool.consequential and ctx.agent:
-            ap = Approval(kind="tool_call", title=f"{ctx.agent.name} wants to run {name}", requested_by=ctx.actor,
-                          payload={"tool": name, "args": args, "agent_id": ctx.agent.id}, run_id=log.run_id)
-            db.add(ap)
-            db.flush()
-            events.log(db, "approval.requested", ap.title, entity_type="approval", entity_id=ap.id, actor=ctx.actor,
-                       notify="Approval needed")
+            ap = approvals.request_tool(ctx, tool, args)
             log.status, log.result = "pending_approval", {"approval_id": ap.id}
             return {"status": "pending_approval", "approval_id": ap.id,
-                    "message": "This action needs the user's approval. It will run once approved; continue without it."}
+                    "message": "This action needs the user's approval before dispatch. Continue without it for now."}
         result = run_tool(ctx, tool, args)
-        log.status, log.result = "ok", json.loads(redact(json.dumps(result, default=str)))
+        log.status = "error" if reported_failure(result) else "ok"
+        log.result = redact_action(json.loads(json.dumps(result, default=str)), secrets | action_secrets(result))
         return result
-    except ToolDenied as e:
-        log.status, log.error = "denied", str(e)
-        events.log(db, "tool.denied", f"Denied {name}: {e}", actor=ctx.actor, level="warn")
-        return {"error": f"permission denied: {e}"}
+    except (ToolDenied, approvals.DispatchDenied) as e:
+        log.status, log.error = "denied", redact_action(str(e), secrets)
+        events.log(db, "tool.denied", f"Denied {log.tool_name}: {log.error}", actor=ctx.actor, level="warn")
+        return {"error": f"permission denied: {log.error}"}
     except Exception as e:  # tool errors go back to the model, they don't crash the run
-        log.status, log.error = "error", str(e)[:1000]
-        return {"error": str(e)[:500]}
+        log.status, log.error = "error", redact_action(str(e), secrets)[:1000]
+        return {"error": log.error[:500]}
     finally:
         log.duration_ms = int((time.time() - t0) * 1000)
         db.add(log)

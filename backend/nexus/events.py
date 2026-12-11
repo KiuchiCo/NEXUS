@@ -9,7 +9,7 @@ from sqlalchemy import event as sa_event
 from sqlalchemy.orm import Session
 
 from .models import ActivityEvent, Notification
-from .security import redact
+from .security import action_secrets, redact, redact_action
 
 logger = logging.getLogger("nexus")
 
@@ -54,11 +54,15 @@ def _pending(db: Session) -> list:
 
 def log(db: Session, type: str, summary: str, *, entity_type: str | None = None, entity_id: int | None = None,
         actor: str = "user", level: str = "info", data: dict | None = None, notify: str | None = None) -> ActivityEvent:
-    ev = ActivityEvent(type=type, summary=redact(summary)[:2000], entity_type=entity_type, entity_id=entity_id,
-                       actor=actor, level=level, data=json.loads(redact(json.dumps(data or {}, default=str))))
+    secrets = action_secrets([summary, data or {}, notify])
+    safe_summary = redact_action(summary, secrets)
+    safe_data = redact_action(data or {}, secrets)
+    safe_notify = redact_action(notify, secrets) if notify else None
+    ev = ActivityEvent(type=type, summary=redact(safe_summary)[:2000], entity_type=entity_type, entity_id=entity_id,
+                       actor=actor, level=level, data=json.loads(json.dumps(safe_data, default=str)))
     db.add(ev)
-    if notify and _wants(db, type):
-        db.add(Notification(title=notify, body=ev.summary, level=level,
+    if safe_notify and _wants(db, type):
+        db.add(Notification(title=safe_notify, body=ev.summary, level=level,
                             link=f"/{entity_type}s/{entity_id}" if entity_type and entity_id else None))
     _pending(db).append({"type": type, "summary": ev.summary, "entity_type": entity_type,
                          "entity_id": entity_id, "actor": actor, "level": level, "data": ev.data,
