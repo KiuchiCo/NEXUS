@@ -40,15 +40,15 @@ class ProjectPatch(BaseModel):
 
 
 def progress(db: Session) -> dict[int, dict]:
-    rows = db.execute(select(Task.project_id, Task.status, func.count()).where(Task.project_id.is_not(None))
-                      .group_by(Task.project_id, Task.status)).all()
+    tasks = list(db.scalars(select(Task).where(Task.project_id.is_not(None))))
+    verified_done = intelligence.verified_task_ids(db, [t for t in tasks if t.status == "done"])
     out: dict[int, dict] = {}
-    for pid, st, n in rows:
-        d = out.setdefault(pid, {"total": 0, "done": 0, "open": 0})
-        if st in ("proposed", "rejected"):
+    for t in tasks:
+        d = out.setdefault(t.project_id, {"total": 0, "done": 0, "open": 0})
+        if t.status in ("proposed", "rejected"):
             continue
-        d["total"] += n
-        d["done" if st == "done" else "open"] += n
+        d["total"] += 1
+        d["done" if t.status == "done" and t.id in verified_done else "open"] += 1
     for d in out.values():
         d["progress"] = round(100 * d["done"] / d["total"]) if d["total"] else 0
     return out

@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlarmClock, Check, ChevronDown, CircleAlert, FileText, History, ListChecks, RefreshCw, Save, Shield, X } from 'lucide-react'
 import { api } from '../lib/api'
 import { ago, md } from '../lib/format'
-import { Badge, Button, cx, Dialog, EmptyState, Field, Input, Loading, Select, Textarea, useToast } from './ui'
+import { Badge, Button, cx, Dialog, EmptyState, ErrorState, Field, Input, Loading, Select, Textarea, useToast } from './ui'
 
 const KIND_TONE: Record<string, 'red' | 'amber' | 'violet' | 'blue' | 'neutral'> = {
   approval: 'violet', deadline: 'red', blocker: 'amber', failure: 'red', review: 'blue', decision: 'violet', system: 'amber',
@@ -41,6 +41,7 @@ export function ActionCentre({ projectId, limit = 8, exclude = [], title = 'Acti
   })
   const items = (q.data ?? []).filter((a: any) => !exclude.some(x => a.kind === x || a.key.startsWith(x)))
   if (q.isLoading) return <div className="panel p-5"><Loading label="Checking what needs you" /></div>
+  if (q.isError) return <div className="panel p-5"><ErrorState error={q.error} retry={() => q.refetch()} /></div>
   if (!items.length && !empty) return null
   const shown = all ? items : items.slice(0, limit)
   return (
@@ -67,9 +68,9 @@ export function ActionCentre({ projectId, limit = 8, exclude = [], title = 'Acti
                     <Button size="sm" variant="primary" onClick={() => act.mutate({ path: `/approvals/${ref.ref_id}/approve`, msg: 'Approved' })}>Approve</Button>
                   </>}
                   {a.verbs.includes('complete') && ref.ref_type === 'task' &&
-                    <Button size="sm" variant="ghost" icon={<Check className="size-3.5" />} onClick={() => act.mutate({ path: `/tasks/${ref.ref_id}`, body: { status: 'done' }, patch: true, msg: 'Task completed' })}>Complete</Button>}
+                    <Link to={`/tasks?open=${ref.ref_id}`} className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[12.5px] text-ink-2 hover:bg-sunken hover:text-ink"><Check className="size-3.5" />Review and verify</Link>}
                   {a.verbs.includes('retry') &&
-                    <Button size="sm" variant="ghost" icon={<RefreshCw className="size-3.5" />} onClick={() => act.mutate({ path: `/agents/runs/${ref.ref_id}/retry`, msg: 'Retrying the run' })}>Retry</Button>}
+                    <Link to={a.link} className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[12.5px] text-ink-2 hover:bg-sunken hover:text-ink"><RefreshCw className="size-3.5" />Review and revise retry</Link>}
                   {!a.verbs.includes('approve') && <>
                     <button title="Snooze for a day" aria-label={`Snooze ${a.title} for a day`} onClick={() => state.mutate({ key: a.key, state: 'snoozed', hours: 24, msg: 'Snoozed until tomorrow' })}
                       className="flex size-8 items-center justify-center rounded-md text-muted hover:bg-sunken hover:text-ink"><AlarmClock className="size-3.5" /></button>
@@ -196,7 +197,7 @@ export function ResumeDialog({ onClose }: { onClose: () => void }) {
                   </button>))}
               </div>
             </div>))}
-          {!cands.data?.projects?.length && !cands.data?.conversations?.length && <EmptyState title="Nothing to resume yet">Start a project or an Ask NEXUS session first.</EmptyState>}
+          {!cands.data?.projects?.length && !cands.data?.conversations?.length && <EmptyState title="Nothing to resume yet">Start a project or an Ask J.A.R.V.I.S. session first.</EmptyState>}
         </div>))
         : gen.isPending ? <Loading label={`Gathering where “${pick.label}” stands`} />
           : gen.data ? <BriefingView b={gen.data} onRegenerate={() => gen.mutate(pick)} /> : null}
@@ -234,7 +235,7 @@ export function PlannerDialog({ projectId, onClose }: { projectId?: number; onCl
   }) }))
   const count = plan?.phases.reduce((n: number, ph: any) => n + ph.tasks.length, 0) ?? 0
   return (
-    <Dialog open onClose={onClose} title="Plan with NEXUS" wide
+    <Dialog open onClose={onClose} title="Plan with J.A.R.V.I.S." wide
       footer={plan ? <><Button variant="ghost" onClick={() => setPlan(null)}>Change the objective</Button>
         <Button variant="primary" disabled={!count || (target === 'new' && !newName.trim())} loading={apply.isPending} onClick={() => apply.mutate()}>Create {count} task{count === 1 ? '' : 's'}</Button></>
         : <><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" disabled={objective.trim().length < 5} loading={draft.isPending} onClick={() => draft.mutate()}>Draft the plan</Button></>}>

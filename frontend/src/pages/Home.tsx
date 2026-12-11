@@ -1,82 +1,106 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity as ActivityIcon, ArrowRight, ArrowUpRight, Bot, Brain, Check, CheckCircle2, Code2, Crosshair, Database, FolderKanban,
-  Infinity as InfinityIcon, Layers, Loader2, Maximize, Minus, MoreHorizontal, Network, Plus, Search, Shield, Sparkles, Workflow, X } from 'lucide-react'
+import { Activity as ActivityIcon, ArrowRight, ArrowUpRight, Bot, Brain, CheckCircle2, Crosshair, Database, FolderKanban,
+  Layers, Loader2, Maximize, Minus, MoreHorizontal, Network, Plus, Shield, Sparkles, X } from 'lucide-react'
 import { api } from '../lib/api'
 import { ago, hrefFor, md } from '../lib/format'
 import { ownerColors, rgba } from '../lib/projectColor'
 import { Badge, Button, cx, ErrorState, Skeleton, useToast } from '../components/ui'
 import { NewMenu } from '../components/Shell'
-import { ActionCentre } from '../components/Intel'
+import { ActionCentre, BriefingPanel } from '../components/Intel'
+import { HandoverNotice, Hologram, VoiceStatus } from '../components/Hud'
+import { hudAccent, identity, isRosterAgent, summonTarget } from '../lib/agentIdentity'
+import { useSummoning } from '../lib/useSummoning'
 
 export default function Home() {
   const q = useQuery({ queryKey: ['dashboard'], queryFn: () => api.get('/system/dashboard'), refetchInterval: 20000 })
   const status = useQuery({ queryKey: ['dashboard', 'status'], queryFn: () => api.get('/system/status'), refetchInterval: 30000 })
   const settings = useQuery({ queryKey: ['settings'], queryFn: () => api.get('/settings') })
-  if (q.isError) return <ErrorState error={q.error} retry={() => q.refetch()} />
-  const d = q.data, c = d?.counts
-  const hour = new Date().getHours()
-  const greet = hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening'
-  const owner = settings.data?.general.owner_name
-  const running = d?.agents.filter((a: any) => a.state === 'running').length ?? 0
+  const d = q.data
+  const c = d?.counts
+  const owner = settings.data?.general?.owner_name
 
   return (
-    <div className="relative overflow-x-clip">
-      <div aria-hidden className="pointer-events-none absolute -top-[1060px] left-[22%] size-[1500px] rounded-full border-b border-[#a78bfa]/45 bg-[radial-gradient(circle_at_50%_100%,rgba(76,29,149,0.55)_0%,rgba(23,15,56,0.6)_28%,rgba(6,6,11,0)_60%)] shadow-[0_40px_120px_-30px_rgba(139,92,246,0.55)]" />
-      <div className="relative z-10 space-y-6">
-        <section className="grid items-end gap-6 xl:grid-cols-[minmax(0,0.85fr)_minmax(0,1fr)]">
-          <div className="pt-4">
-            <div className="text-[14px] text-ink-2">{new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}</div>
-            <h1 className="mt-1 text-[52px] font-bold leading-[1.05] tracking-[-0.02em]">Good <span className="text-gradient">{greet}{owner ? `, ${owner}` : ''}.</span></h1>
-            <div className="mt-3 text-[16px] text-ink-2">{!c ? <Skeleton className="h-5 w-96" /> : <StateLine c={c} running={running} status={status.data} />}</div>
-            <CommandBar />
-          </div>
-          <div>
-            <div className="mb-4 flex justify-end"><NewMenu /></div>
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-              <Metric icon={Layers} value={c?.memories} label="Memories" delta={c?.memories_week} to="/memory" />
-              <Metric icon={Network} value={c?.graph_nodes} label="Connected items" delta={c?.graph_nodes_week} to="/graph" />
-              <Metric icon={FolderKanban} value={c?.projects} label="Projects" delta={c?.projects_week} to="/projects" />
-              <Metric icon={CheckCircle2} value={c?.open_tasks} label="Open Tasks" delta={c ? c.tasks_created_week - c.tasks_done_week : undefined} invert to="/tasks" />
+    <div className="hud space-y-4" style={hudAccent('orchestrator')}>
+      <header className="hud-header">
+        <div>
+          <div className="hud-label">J.A.R.V.I.S. / NEXUS Intelligence Core</div>
+          <h1>Command Centre</h1>
+          {owner && <p className="text-sm text-ink-2">Welcome, {owner}.</p>}
+        </div>
+        <div className="flex items-center gap-3">
+          <span className="text-xs text-ink-2">{new Date().toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}</span>
+          <NewMenu />
+        </div>
+      </header>
+      <HandoverNotice />
+
+      <div className="hud-console">
+        <section className="hud-core-column" aria-label="J.A.R.V.I.S. intelligence core">
+          <Hologram />
+        </section>
+        <div className="hud-left space-y-3">
+          <SystemStatus s={status.data} checkedAt={status.dataUpdatedAt} error={status.isError} />
+          <AgentNetworkPreview agents={d?.agents} unavailable={q.isError} />
+        </div>
+        <div className="hud-right space-y-3">
+          <ActiveProjects projects={d?.projects} unavailable={q.isError} />
+          <BriefingPanel kinds={['daily']} />
+        </div>
+        <section className="hud-command-column" aria-label="Command">
+          <CommandBar />
+          <div className="mt-2 flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
+            <VoiceStatus />
+            <div className="flex flex-wrap gap-2">
+              <Link className="hud-shortcut" to="/agents">Summon agent</Link>
+              <Link className="hud-shortcut" to="/operations">Live Operations</Link>
+              <Link className="hud-shortcut" to="/intelligence">Conversations</Link>
             </div>
           </div>
         </section>
-
-        <ReviewQueue review={d?.review} />
-        <ActionCentre title="Needs attention" limit={5} empty={false} exclude={['approval', 'memories:', 'tasks:proposed']} />
-
-        {c && !c.memories && !c.projects && !c.documents && !c.decisions ? <StartHere /> : <GraphPreview />}
-        <section className="grid gap-6 lg:grid-cols-2">
-          <ActiveAgents agents={d?.agents} />
-          <SystemStatus s={status.data} />
-        </section>
-
-        <section className="grid gap-6 xl:grid-cols-[minmax(0,0.78fr)_minmax(0,1fr)]">
-          <RecentActivity items={d?.recent_activity} />
-          <ActiveProjects projects={d?.projects} />
-        </section>
       </div>
+
+      {q.isError && <ErrorState error={q.error} retry={() => q.refetch()} />}
+      {q.isError && d && <p role="status" className="text-sm text-amber">Dashboard records below are from the last successful refresh.</p>}
+      {d && <>
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <Metric icon={Layers} value={c.memories} label="Memories" delta={c.memories_week} to="/memory" />
+          <Metric icon={Network} value={c.graph_nodes} label="Connected items" delta={c.graph_nodes_week} to="/graph" />
+          <Metric icon={FolderKanban} value={c.projects} label="Projects" delta={c.projects_week} to="/projects" />
+          <Metric icon={CheckCircle2} value={c.open_tasks} label="Open tasks" to="/tasks" />
+        </div>
+        <ReviewQueue review={d.review} />
+        <div className="grid gap-4 xl:grid-cols-2">
+          <RecentActivity items={d.recent_activity} />
+          <section className="panel p-5">
+            <h2 className="mb-3 text-[17px]">Recent conversations</h2>
+            {d.sessions.length === 0 ? <p className="text-sm text-muted">No conversations yet.</p> :
+              <ul className="divide-y divide-line">
+                {d.sessions.map((session: { id: number; title: string; updated_at: string }) => (
+                  <li key={session.id}><Link to={`/intelligence/${session.id}`} className="flex justify-between gap-3 py-2 hover:underline">
+                    <span className="min-w-0 truncate">{session.title}</span><span className="shrink-0 text-xs text-muted">{ago(session.updated_at)}</span>
+                  </Link></li>
+                ))}
+              </ul>}
+          </section>
+        </div>
+        <details>
+          <summary className="hud-shortcut cursor-pointer">Knowledge graph preview</summary>
+          <div className="mt-3">{!c.memories && !c.projects && !c.documents && !c.decisions ? <StartHere /> : <GraphPreview />}</div>
+        </details>
+      </>}
+      <ActionCentre title="Needs attention" limit={5} empty={false} exclude={['approval', 'memories:', 'tasks:proposed']} />
     </div>
   )
-}
-
-function StateLine({ c, running, status }: { c: any; running: number; status: any }) {
-  const parts: string[] = []
-  if (running) parts.push(`${running} agent${running > 1 ? 's' : ''} working`)
-  if (c.pending_review) parts.push(`${c.pending_review} item${c.pending_review > 1 ? 's' : ''} awaiting your review`)
-  if (c.overdue_tasks) parts.push(`${c.overdue_tasks} overdue task${c.overdue_tasks > 1 ? 's' : ''}`)
-  const ok = status?.database.ok && status?.embeddings.ok !== false
-  const empty = !c.memories && !c.projects && !c.documents && !c.decisions
-  return <>{status && !ok ? 'Something needs attention: see System Status below.' : empty ? 'Ask a question, or teach NEXUS something it should remember.' : 'NEXUS is up to date with everything you have told it.'}{parts.length > 0 && <span className="text-muted"> {parts.join(' · ')}.</span>}</>
 }
 
 function Metric({ icon: Icon, value, label, delta, invert, to }: { icon: typeof Layers; value?: number; label: string; delta?: number; invert?: boolean; to: string }) {
   const up = (delta ?? 0) > 0
   return (
-    <Link to={to} className="panel group block px-4 py-4 transition-all hover:-translate-y-0.5 hover:border-[#a78bfa]/40">
+    <Link to={to} className="panel group block px-4 py-4 transition-all hover:-translate-y-0.5 hover:border-[#f5a524]/40">
       <div className="flex items-start justify-between gap-2">
-        <Icon className="size-6 text-[#a78bfa]" strokeWidth={1.6} />
+        <Icon className="size-6 text-[#f5b94f]" strokeWidth={1.6} />
         {!!delta && <span className={cx('whitespace-nowrap text-[11.5px] font-medium tabular-nums', up !== !!invert ? 'text-ok' : 'text-bad')} title="Change in the last 7 days">{up ? '↑ +' : '↓ '}{delta}</span>}
       </div>
       <div className="mt-3 text-[24px] font-semibold leading-none tabular-nums">{value === undefined ? '–' : value.toLocaleString()}</div>
@@ -86,32 +110,48 @@ function Metric({ icon: Icon, value, label, delta, invert, to }: { icon: typeof 
 }
 
 /* ---------------- Command bar with inline answer ---------------- */
-function CommandBar() {
+export function CommandBar({ agent, disabled = false }: { agent?: { id: number; name: string; slug: string }; disabled?: boolean }) {
   const [text, setText] = useState('')
+  const [session, setSession] = useState<number | null>(null)
+  const summon = useSummoning(agent?.slug)
+  const name = agent?.name ?? 'J.A.R.V.I.S.'
   const [conv, setConv] = useState<number | null>(null)
   const toast = useToast()
   const qc = useQueryClient()
   const ask = useMutation({
     mutationFn: async (content: string) => {
-      const c = await api.post('/ai/conversations', {})
-      await api.post(`/ai/conversations/${c.id}/messages`, { content })
-      return c.id as number
+      let id = session
+      if (id === null) {
+        const created = await api.post<{ id: number }>('/ai/conversations', { agent_id: agent?.id })
+        id = created.id
+        setSession(id)
+        qc.invalidateQueries({ queryKey: ['conversations'] })
+      }
+      await api.post(`/ai/conversations/${id}/messages`, { content })
+      return id
     },
-    onSuccess: id => { setConv(id); setText(''); qc.invalidateQueries({ queryKey: ['conversations'] }) },
+    onSuccess: id => { setConv(id); setSession(null); setText(''); qc.invalidateQueries({ queryKey: ['conversations'] }) },
     onError: (e: Error) => toast(e.message, 'error'),
   })
   return (
-    <div className="mt-6 max-w-[760px]">
-      <form onSubmit={e => { e.preventDefault(); if (text.trim()) ask.mutate(text) }}
-        className="flex items-center gap-2 rounded-2xl border border-line-strong/80 bg-surface/90 p-1.5 pl-4 shadow-[0_10px_40px_-20px_rgba(139,92,246,0.6)] backdrop-blur transition-colors focus-within:border-[#a78bfa]/60">
-        <Sparkles className="size-5 shrink-0 text-[#a78bfa]" />
-        <input value={text} onChange={e => setText(e.target.value)} placeholder="Ask NEXUS anything about your work, projects or knowledge..."
-          className="h-11 flex-1 bg-transparent text-[15px] outline-none placeholder:text-muted" aria-label="Ask NEXUS" />
-        <button type="submit" disabled={!text.trim() || ask.isPending} aria-label="Ask"
-          className="flex size-11 items-center justify-center rounded-xl bg-gradient-to-b from-[#9d71fa] to-[#7c3aed] text-white shadow-[0_6px_20px_-6px_rgba(139,92,246,0.9)] transition-transform enabled:hover:-translate-y-px disabled:opacity-60">
-          {ask.isPending ? <Loader2 className="size-5 animate-spin" /> : <ArrowRight className="size-5" />}
+    <div>
+      <form className="hud-command" onSubmit={e => {
+        e.preventDefault()
+        if (!text.trim() || ask.isPending || summon.busy) return
+        if (!summon.handle(text)) {
+          summon.reset()
+          if (!disabled) ask.mutate(text.trim())
+        }
+      }}>
+        <Sparkles aria-hidden="true" className="hud-accent size-5 shrink-0" />
+        <input value={text} onChange={e => { setText(e.target.value); if (summon.error) summon.reset() }} maxLength={20000} placeholder={disabled ? 'Summon another agent…' : `Ask ${name} or summon an agent…`}
+          className="h-11 min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-muted" aria-label={`Command for ${name}`} />
+        <button type="submit" disabled={!text.trim() || ask.isPending || summon.busy || (disabled && !summonTarget(text))} aria-label="Send command">
+          {ask.isPending || summon.busy ? <Loader2 className="size-5 animate-spin" /> : <ArrowRight className="size-5" />}
         </button>
       </form>
+      {disabled && <p className="mt-2 text-xs text-muted">Agent is unavailable for new requests. You can still summon another agent.</p>}
+      {summon.error && <p className="mt-2 text-sm text-amber" role="alert">{summon.error}</p>}
       {conv && <InlineAnswer id={conv} onClose={() => setConv(null)} />}
     </div>
   )
@@ -128,15 +168,15 @@ function InlineAnswer({ id, onClose }: { id: number; onClose: () => void }) {
   return (
     <div className="panel mt-3 p-5 animate-rise">
       <div className="mb-2 flex items-center justify-between gap-3">
-        <span className="text-[12px] text-muted">{reply?.run ? `${reply.run.provider} · ${reply.run.model}` : 'NEXUS Orchestrator'}</span>
+        <span className="text-[12px] text-muted">{reply?.run ? `${reply.run.provider} · ${reply.run.model}` : 'J.A.R.V.I.S.'}</span>
         <span className="flex items-center gap-2">
           <Link to={`/intelligence/${id}`} className="text-[12.5px] text-accent-ink hover:underline">Continue in Intelligence ↗</Link>
           <button aria-label="Close answer" onClick={onClose} className="text-muted hover:text-ink"><X className="size-4" /></button>
         </span>
       </div>
-      {!reply ? (
+      {q.isError ? <ErrorState error={q.error} retry={() => q.refetch()} /> : !reply ? (
         <div role="status" className="text-[13.5px] text-ink-2">
-          <div className="flex items-center gap-2"><Loader2 className="size-4 animate-spin text-[#a78bfa]" />{progressText(last)}<Elapsed /></div>
+        <div className="flex items-center gap-2"><Loader2 className="size-4 animate-spin text-[#f5b94f]" />{progressText(last)}<Elapsed /></div>
         </div>
       ) : (
         <>
@@ -154,10 +194,10 @@ function InlineAnswer({ id, onClose }: { id: number; onClose: () => void }) {
 }
 
 /* ---------------- Knowledge graph preview (3D) ---------------- */
-// Projects are cyan cores; their items form violet-to-pink clouds around them.
+// Projects use their stored project colors; linked knowledge nodes use a warm J.A.R.V.I.S. palette.
 const CATEGORY: Record<string, { label: string; color: string }> = {
-  project: { label: 'Projects', color: '#22d3ee' }, memory: { label: 'Memory', color: '#a855f7' }, task: { label: 'Tasks', color: '#818cf8' },
-  decision: { label: 'Decisions', color: '#f472b6' }, document: { label: 'Documents', color: '#e879f9' },
+  project: { label: 'Projects', color: '#ffc247' }, memory: { label: 'Memory', color: '#f5a524' }, task: { label: 'Tasks', color: '#ffdc82' },
+  decision: { label: 'Decisions', color: '#d97808' }, document: { label: 'Documents', color: '#ffe7ad' },
 }
 type Pt = { x: number; y: number; z: number; color: string; a: number; node?: any; core?: boolean }
 
@@ -308,11 +348,12 @@ function GraphPreview() {
   }
   const zoom = (f: number) => { view.current.zoom = Math.max(0.5, Math.min(3, view.current.zoom * f)) }
   return (
-    <div className="panel relative flex min-h-[520px] flex-col overflow-hidden lg:min-h-[680px]">
+    <div className="panel relative flex min-h-[520px] flex-col overflow-hidden border-[#f5a524]/25 lg:min-h-[680px]">
+      <div aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_58%,rgba(217,120,8,0.17),transparent_52%)]" />
       <div className="relative z-20 flex flex-wrap items-start justify-between gap-3 px-5 pt-5 md:px-6">
         <div className="flex min-w-[15rem] flex-1 items-start gap-3">
           <Network className="mt-0.5 size-6 shrink-0 text-ink-2" strokeWidth={1.6} />
-          <div><h2 className="text-[17px] font-semibold">Knowledge Graph</h2><p className="text-[13px] text-muted">How your projects, notes, tasks and decisions connect. Drag to turn it, click a dot to open it.</p>
+          <div><h2 className="text-[17px] font-semibold">NEXUS Intelligence Core</h2><p className="text-[13px] text-muted">Your live project, memory, task and decision network. Drag to turn it, click a dot to open it.</p>
             {data && <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
               {data.nodes.filter((n: any) => n.kind === 'project').map((p: any) => (
                 <Link key={p.id} to={`/projects/${p.ref_id}`} className="inline-flex max-w-[190px] items-center gap-1.5 text-[12px] text-ink-2 hover:text-ink" title={p.label}>
@@ -336,11 +377,11 @@ function GraphPreview() {
       </div>
       <div className="relative min-h-[440px] flex-1 lg:min-h-[560px]">
         {g.isLoading ? <div className="flex h-full items-center justify-center text-muted"><Loader2 className="size-5 animate-spin" /></div>
-          : !data?.nodes.length ? <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center text-[13.5px] text-muted"><Network className="size-8 text-[#a78bfa]" />The graph fills in as you add memories, projects and documents.<Link to="/memory?new=1" className="text-accent-ink hover:underline">Add your first memory</Link></div>
+          : !data?.nodes.length ? <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center text-[13.5px] text-muted"><Network className="size-8 text-[#f5b94f]" />The graph fills in as you add memories, projects and documents.<Link to="/memory?new=1" className="text-[#f5b94f] hover:underline">Add your first memory</Link></div>
           : <>
             <canvas ref={canvas} {...pointer} className="absolute inset-0 size-full touch-none" role="img" aria-label="3D knowledge graph preview: drag to turn it, click a dot to open it" />
             {hover && <div className="pointer-events-none absolute z-20 -translate-x-1/2 translate-y-3 rounded-md border border-line bg-raised px-2 py-1 text-[12px]" style={{ left: hover.x, top: hover.y }}><span className="text-muted">{hover.kind} · </span>{hover.label}</div>}
-            <div className="absolute left-5 top-1/2 z-10 flex -translate-y-1/2 flex-col gap-1 rounded-xl border border-line bg-[#0b0b14]/80 p-1 backdrop-blur">
+            <div className="absolute left-5 top-1/2 z-10 flex -translate-y-1/2 flex-col gap-1 rounded-xl border border-[#f5a524]/20 bg-[#0b0b14]/80 p-1 backdrop-blur">
               {([[Crosshair, 'Reset view', () => { view.current.zoom = 1; view.current.pitch = 0.35 }], [Plus, 'Zoom in', () => zoom(1.25)], [Minus, 'Zoom out', () => zoom(0.8)], [Maximize, 'Open full graph', () => nav('/graph')]] as const).map(([I, l, f]) =>
                 <button key={l} aria-label={l} title={l} onClick={f} className="flex size-9 items-center justify-center rounded-lg text-ink-2 hover:bg-sunken hover:text-ink"><I className="size-4" /></button>)}
             </div>
@@ -351,83 +392,61 @@ function GraphPreview() {
 }
 
 /* ---------------- Agents ---------------- */
-const AGENT_ICON: Record<string, typeof Bot> = { orchestrator: InfinityIcon, research: Search, memory: Layers, coding: Code2, project: FolderKanban,
-  planning: Workflow, data: Database, analyst: ActivityIcon, integration: Network, execution: Check, security: Shield }
+type NetworkAgent = { id: number; name: string; slug: string; state: string }
 
-function ActiveAgents({ agents }: { agents?: any[] }) {
-  const total = (a: any) => a.spark.reduce((x: number, y: number) => x + y, 0)
-  const sorted = [...(agents ?? [])].sort((a, b) => Number(b.state === 'running') - Number(a.state === 'running') || total(b) - total(a))
+function AgentNetworkPreview({ agents, unavailable }: { agents?: NetworkAgent[]; unavailable: boolean }) {
+  const roster = agents?.filter(isRosterAgent) ?? []
   return (
-    <div className="panel px-5 py-4">
-      <div className="mb-2 flex items-center justify-between"><h2 className="flex items-center gap-2.5 text-[17px] font-semibold"><Bot className="size-5 text-ink-2" strokeWidth={1.6} />Active Agents</h2>
-        <Link to="/agents" className="inline-flex items-center gap-1 text-[13px] text-accent-ink hover:underline">Manage <ArrowUpRight className="size-3.5" /></Link></div>
-      {!agents ? <Skeleton className="h-48" /> : (
-        <ul className="divide-y divide-line/70">
-          {sorted.slice(0, 4).map(a => {
-            const I = AGENT_ICON[a.slug] ?? Bot
-            return (
-              <li key={a.id}><Link to={`/agents/${a.id}`} className="flex items-center gap-3 py-2.5">
-                <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-[radial-gradient(circle_at_30%_30%,rgba(167,139,250,0.35),rgba(124,58,237,0.12))] ring-1 ring-[#a78bfa]/25"><I className="size-[18px] text-[#c4b5fd]" /></span>
-                <span className="min-w-0 flex-1"><span className="block truncate text-[14px] font-medium">{a.name}</span>
-                  <span className="block truncate text-[12px] text-muted">{a.current ?? a.role}</span></span>
-                <Spark values={a.spark} />
-                <span className={cx('w-[72px] rounded-md px-2 py-1 text-center text-[11.5px] font-medium',
-                  a.state === 'running' ? 'bg-ok-soft text-ok' : a.state === 'paused' ? 'bg-amber-soft text-amber' : 'bg-white/[0.05] text-ink-2')}>
-                  {a.state === 'running' ? 'Running' : a.state === 'paused' ? 'Paused' : 'Idle'}</span>
-              </Link></li>
-            )
-          })}
-        </ul>
-      )}
-    </div>
-  )
-}
-
-function Spark({ values }: { values: number[] }) {
-  const max = Math.max(1, ...values)
-  return (
-    <span className="flex h-5 items-end gap-[2px]" title={`${values.reduce((a, b) => a + b, 0)} runs in 12 days`} aria-hidden>
-      {values.map((v, i) => <span key={i} className="w-[2.5px] rounded-sm bg-[#a78bfa]" style={{ height: `${Math.max(12, (v / max) * 100)}%`, opacity: v ? 0.95 : 0.2 }} />)}
-    </span>
-  )
-}
-
-/* ---------------- System status ---------------- */
-function SystemStatus({ s }: { s?: any }) {
-  if (!s) return <div className="panel p-5"><Skeleton className="h-40" /></div>
-  const provider = s.providers.find((p: any) => p.is_default) ?? s.providers[0]
-  const checks = [
-    { label: 'Memory', ok: s.database.ok && s.embeddings.ok !== false, detail: s.database.ok ? (s.embeddings.ok === false ? 'Search by meaning offline' : 'Working') : 'Database down' },
-    { label: 'Knowledge graph', ok: s.database.ok, detail: s.database.ok ? 'Up to date' : 'Unavailable' },
-    { label: 'AI model', ok: provider?.status === 'connected', detail: provider ? provider.name : 'Set one up', to: '/settings?tab=providers' },
-    { label: 'Integrations', ok: !s.integrations.total || s.integrations.connected === s.integrations.total, detail: `${s.integrations.connected} Connected`, to: '/connections' },
-  ]
-  const pct = Math.round((checks.filter(c => c.ok).length / checks.length) * 100)
-  const R = 52, C = 2 * Math.PI * R
-  return (
-    <div className="panel flex-1 px-5 py-4">
-      <h2 className="mb-3 flex items-center gap-2.5 text-[17px] font-semibold"><ActivityIcon className="size-5 text-ink-2" strokeWidth={1.6} />System Status</h2>
-      <div className="flex items-center gap-5">
-        <div className="relative size-[120px] shrink-0">
-          <svg viewBox="0 0 132 132" className="size-full -rotate-90">
-            <defs><linearGradient id="ring" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#c084fc" /><stop offset="1" stopColor="#7c3aed" /></linearGradient></defs>
-            <circle cx="66" cy="66" r={R} stroke="rgba(255,255,255,0.06)" strokeWidth="9" fill="none" />
-            <circle cx="66" cy="66" r={R} stroke="url(#ring)" strokeWidth="9" fill="none" strokeLinecap="round" strokeDasharray={C} strokeDashoffset={C * (1 - pct / 100)} className="transition-all duration-700 drop-shadow-[0_0_6px_rgba(139,92,246,0.8)]" />
-          </svg>
-          <div className="absolute inset-0 flex flex-col items-center justify-center"><span className="text-[26px] font-semibold tabular-nums">{pct}%</span><span className="text-[11px] text-muted">System Health</span></div>
-        </div>
-        <ul className="min-w-0 flex-1 space-y-2.5">
-          {checks.map(c => (
-            <li key={c.label} className="flex items-center gap-2 text-[13px]">
-              <span className={cx('flex size-4 shrink-0 items-center justify-center rounded-full', c.ok ? 'bg-ok' : 'bg-amber')}>{c.ok ? <Check className="size-3 text-black" strokeWidth={3} /> : <span className="text-[10px] font-bold text-black">!</span>}</span>
-              <span className="truncate">{c.label}</span>
-              {c.to ? <Link to={c.to} className="ml-auto shrink-0 truncate text-[12px] text-muted hover:text-ink">{c.detail}</Link>
-                  : <span className="ml-auto shrink-0 truncate text-[12px] text-muted">{c.detail}</span>}
-            </li>
-          ))}
-        </ul>
+    <section className="panel px-4 py-4">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <h2 className="text-[15px]">Agent Network</h2>
+        <Link to="/agent-network" className="text-xs text-ink-2 hover:underline">View network ↗</Link>
       </div>
-    </div>
+      {unavailable && <p className="mb-2 text-xs text-amber">{agents ? 'Last known roster' : 'Agent registry unavailable'}</p>}
+      {!agents && !unavailable && <Skeleton className="h-32" />}
+      {agents && !roster.length && <p className="text-sm text-muted">No runtime agents registered.</p>}
+      <ul className="grid grid-cols-2 gap-2">
+        {roster.map(agent => {
+          const { Icon, name, color } = identity(agent.slug)
+          return (
+            <li key={agent.id} className="min-w-0"><Link to={`/agents/${agent.id}`} aria-label={agent.name}
+              className="flex min-h-11 items-center gap-2 rounded-md border border-line px-2 text-xs font-medium hover:border-line-strong">
+              <Icon aria-hidden="true" className="size-4 shrink-0" style={{ color }} />
+              <span className="min-w-0 truncate">{name}</span>
+            </Link></li>
+          )
+        })}
+      </ul>
+    </section>
+  )
+}
+
+function SystemStatus({ s, checkedAt, error }: { s?: any; checkedAt: number; error: boolean }) {
+  const provider = s?.providers.find((p: any) => p.is_default) ?? s?.providers[0]
+  const checks = s && [
+    ['NEXUS database', s.database.ok ? 'Reachable' : 'Unavailable'],
+    ['Semantic search', s.embeddings.ok === true ? 'Available' : s.embeddings.ok === false ? 'Unavailable' : 'Unknown'],
+    ['AI provider', provider ? `${provider.name} · ${provider.status}` : 'Unconfigured'],
+    ['Integrations', `${s.integrations.connected} of ${s.integrations.total} connected`],
+    ['Agent execution', typeof s.emergency_stop !== 'boolean' ? 'Unknown' : s.emergency_stop ? 'Stopped' : 'Enabled'],
+  ]
+  return (
+    <section className="panel px-4 py-4">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <h2 className="flex items-center gap-2 text-[15px]"><ActivityIcon aria-hidden="true" className="size-4" />System status</h2>
+        <Link to="/system-intelligence" className="text-xs text-ink-2 hover:underline">Details ↗</Link>
+      </div>
+      {!s && !error && <Skeleton className="h-24" />}
+      {error && <p className="text-sm text-amber">{s ? 'Refresh failed · last known checks' : 'System checks unavailable'}</p>}
+      {checks && <dl className="divide-y divide-line">
+        {checks.map(([label, detail]: [string, string]) => (
+          <div key={label} className="flex flex-wrap justify-between gap-x-2 py-1.5 text-xs">
+            <dt className="text-muted">{label}</dt><dd className="break-words text-ink-2">{detail}</dd>
+          </div>
+        ))}
+      </dl>}
+      {!!checkedAt && <p className="mt-2 text-xs text-muted">Received {new Date(checkedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>}
+    </section>
   )
 }
 
@@ -448,7 +467,7 @@ function RecentActivity({ items }: { items?: any[] }) {
       <div className="mb-4 flex items-center justify-between"><h2 className="flex items-center gap-2.5 text-[17px] font-semibold"><ActivityIcon className="size-5 text-ink-2" strokeWidth={1.6} />Recent Activity</h2>
         <Link to="/activity" className="inline-flex items-center gap-1 text-[13px] text-accent-ink hover:underline">View All <ArrowUpRight className="size-3.5" /></Link></div>
       {!items ? <Skeleton className="h-40" /> : !items.length ? <p className="text-[13px] text-muted">Nothing has happened yet.</p> : (
-        <ol className="relative space-y-3.5 before:absolute before:bottom-2 before:left-[4.5px] before:top-2 before:w-px before:bg-[#a78bfa]/30">
+        <ol className="relative space-y-3.5 before:absolute before:bottom-2 before:left-[4.5px] before:top-2 before:w-px before:bg-[#f5a524]/30">
           {items.slice(0, 6).map(a => {
             const title = VERB[a.type] ?? a.type.replace(/[._]/g, ' ').replace(/^./, (x: string) => x.toUpperCase())
             const rest = a.summary.replace(/^[^:—]+[:—]\s*/, '')
@@ -456,7 +475,7 @@ function RecentActivity({ items }: { items?: any[] }) {
             const body = <><span className="font-semibold text-ink">{title}</span><span className="text-ink-2"> — {rest}</span></>
             return (
               <li key={a.id} className="relative flex items-baseline gap-4 pl-6 text-[13.5px]">
-                <span className={cx('absolute left-0 top-[6px] size-2.5 rounded-full ring-4 ring-surface', a.level === 'error' ? 'bg-bad' : a.level === 'warn' ? 'bg-amber' : 'bg-[#a78bfa]')} />
+                <span className={cx('absolute left-0 top-[6px] size-2.5 rounded-full ring-4 ring-surface', a.level === 'error' ? 'bg-bad' : a.level === 'warn' ? 'bg-amber' : 'bg-[#f5b94f]')} />
                 <span className="min-w-0 flex-1 truncate">{href ? <Link to={href} className="hover:underline">{body}</Link> : body}</span>
                 <span className="shrink-0 text-[12px] text-muted">{ago(a.created_at)}</span>
               </li>
@@ -470,25 +489,26 @@ function RecentActivity({ items }: { items?: any[] }) {
 
 const PROJECT_ICONS = [Layers, Bot, Database, Brain, Network, FolderKanban]
 
-function ActiveProjects({ projects }: { projects?: any[] }) {
+function ActiveProjects({ projects, unavailable }: { projects?: any[]; unavailable: boolean }) {
   return (
     <div className="panel px-6 py-5">
       <div className="mb-4 flex items-center justify-between"><h2 className="flex items-center gap-2.5 text-[17px] font-semibold"><FolderKanban className="size-5 text-ink-2" strokeWidth={1.6} />Active Projects</h2>
         <Link to="/projects" className="inline-flex items-center gap-1 text-[13px] text-accent-ink hover:underline">All Projects <ArrowUpRight className="size-3.5" /></Link></div>
-      {!projects ? <Skeleton className="h-36" /> : !projects.length ? (
-        <Link to="/projects?new=1" className="flex h-36 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-line-strong text-[13.5px] text-muted hover:text-ink"><Plus className="size-5 text-[#a78bfa]" />Create your first project</Link>
+      {unavailable && <p className="mb-2 text-xs text-amber">{projects ? 'Last known projects' : 'Project feed unavailable'}</p>}
+      {!projects ? (unavailable ? null : <Skeleton className="h-28" />) : !projects.length ? (
+        <Link to="/projects?new=1" className="flex h-36 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-line-strong text-[13.5px] text-muted hover:text-ink"><Plus className="size-5 text-[#f5b94f]" />Create your first project</Link>
       ) : (
-        <div className="grid gap-4 md:grid-cols-3">
+        <div className="grid gap-3">
           {projects.slice(0, 3).map((p, i) => {
             const I = PROJECT_ICONS[p.id % PROJECT_ICONS.length]
             return (
               <Link key={p.id} to={`/projects/${p.id}`}
                 className={cx('group flex flex-col rounded-xl border p-4 transition-all hover:-translate-y-0.5',
-                  i === 0 ? 'border-[#a78bfa]/60 bg-gradient-to-b from-[#7c3aed]/25 to-[#7c3aed]/5 shadow-[0_0_30px_-10px_rgba(139,92,246,0.7)]' : 'border-line bg-raised/60 hover:border-line-strong')}>
-                <div className="flex items-start justify-between"><I className="size-7 text-[#c4b5fd]" strokeWidth={1.5} /><span className="text-[14px] font-semibold tabular-nums">{p.stats.progress}%</span></div>
+                  i === 0 ? 'border-[#f5a524]/50 bg-gradient-to-b from-[#d97808]/20 to-[#d97808]/[0.04] shadow-[0_0_30px_-10px_rgba(245,165,36,0.48)]' : 'border-line bg-raised/60 hover:border-line-strong')}>
+                <div className="flex items-start justify-between"><I className="size-7 text-[#f5cf83]" strokeWidth={1.5} /><span className="text-[14px] font-semibold tabular-nums">{p.stats.progress}%</span></div>
                 <div className="mt-3 truncate text-[15.5px] font-semibold">{p.name}</div>
                 <div className="mb-4 line-clamp-1 text-[12.5px] text-ink-2">{p.description || `${p.stats.open} open tasks`}</div>
-                <div className="mt-auto h-1.5 overflow-hidden rounded-full bg-white/[0.07]"><div className="h-full rounded-full bg-gradient-to-r from-[#7c3aed] to-[#c084fc]" style={{ width: `${p.stats.progress}%` }} /></div>
+                <div className="mt-auto h-1.5 overflow-hidden rounded-full bg-white/[0.07]"><div className="h-full rounded-full bg-gradient-to-r from-[#d97808] to-[#ffd477]" style={{ width: `${p.stats.progress}%` }} /></div>
               </Link>
             )
           })}

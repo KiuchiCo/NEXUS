@@ -8,7 +8,8 @@ from sqlalchemy.orm import Session
 
 from .. import events
 from ..db import get_db
-from ..models import Agent, AgentRun, Project, Task
+from ..models import Agent, AgentRun, Project, Task, TaskVerification
+from ..security import current_user, redact
 from ..services import intelligence, memory, providers, records
 from .common import check_fresh, get_or_404, page, router, row
 
@@ -62,8 +63,19 @@ def _validate_refs(db: Session, data: dict, task_id: int | None = None) -> None:
         raise HTTPException(400, "A task cannot be its own parent")
 
 
-def apply_task_update(db: Session, t: Task, data: dict, actor: str) -> Task:
+def apply_task_update(db: Session, t: Task, data: dict, actor: str, *, allow_unverified_import: bool = False) -> Task:
     """Shared by the API and the update_task agent tool so history and side effects match."""
+    acceptance_fields = ("title", "description", "context", "criteria", "depends_on")
+    if t.status == "done" and any(k in data and data[k] != getattr(t, k) for k in acceptance_fields):
+        raise ValueError("Reopen the completed task before changing its acceptance scope")
+    if data.get("status") == "done" and t.status != "done" and not allow_unverified_import:
+        verification = db.scalar(select(TaskVerification).where(
+            TaskVerification.task_id == t.id, TaskVerification.outcome == "passed",
+            TaskVerification.criteria_snapshot == t.criteria, TaskVerification.used_at.is_(None),
+        ).order_by(TaskVerification.created_at.desc(), TaskVerification.id.desc()).with_for_update())
+        if not verification:
+            raise ValueError("Task completion requires a current, unused passing verification with evidence")
+        verification.used_at = datetime.now(timezone.utc)
     changes = {k: v for k, v in data.items() if getattr(t, k) != v}
     for k, v in changes.items():
         setattr(t, k, v)
@@ -100,12 +112,16 @@ def list_tasks(status: str | None = None, project_id: int | None = None, priorit
         s = s.where(Task.title.ilike(f"%{q}%"))
     items, total = page(db, s, limit, offset)
     waits = intelligence.waiting_on(db, items)
-    return {"items": [row(t, waiting_on=[d.id for d in waits.get(t.id, [])]) for t in items], "total": total}
+    verified_done = intelligence.verified_task_ids(db, [t for t in items if t.status == "done"])
+    return {"items": [row(t, waiting_on=[d.id for d in waits.get(t.id, [])],
+                           verified=t.id in verified_done if t.status == "done" else None) for t in items], "total": total}
 
 
 @r.post("")
 def create(body: TaskIn, db: Session = Depends(get_db)):
     data = body.model_dump()
+    if data["status"] == "done":
+        raise HTTPException(400, "Tasks must be verified with evidence before completion")
     _validate_refs(db, data)
     t = Task(**data, history=[{"at": datetime.now(timezone.utc).isoformat(), "by": "user", "event": "created"}])
     db.add(t)
@@ -122,9 +138,11 @@ def detail(tid: int, db: Session = Depends(get_db)):
     deps = db.scalars(select(Task).where(Task.id.in_(t.depends_on or [0])))
     blocks = db.scalars(select(Task).where(Task.depends_on.contains([tid])))
     runs = db.scalars(select(AgentRun).where(AgentRun.task_id == tid).order_by(AgentRun.created_at.desc()).limit(5))
+    verifications = db.scalars(select(TaskVerification).where(TaskVerification.task_id == tid)
+                                .order_by(TaskVerification.created_at.desc(), TaskVerification.id.desc()).limit(20))
     return row(t, subtasks=[row(s) for s in subs], dependencies=[row(d) for d in deps], blocks=[row(b) for b in blocks],
                runs=[{"id": x.id, "agent_id": x.agent_id, "status": x.status, "created_at": x.created_at, "output": (x.output or "")[:600],
-                      "error": x.error} for x in runs])
+                      "error": x.error} for x in runs], verifications=[row(v) for v in verifications])
 
 
 @r.patch("/{tid}")
@@ -133,9 +151,57 @@ def update(tid: int, body: TaskPatch, db: Session = Depends(get_db)):
     data = body.model_dump(exclude_unset=True)
     check_fresh(t, data)
     _validate_refs(db, data, tid)
-    apply_task_update(db, t, data, "user")
+    try:
+        apply_task_update(db, t, data, "user")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     db.commit()
     return row(t)
+
+
+class TaskVerificationIn(BaseModel):
+    outcome: Literal["passed", "failed"]
+    evidence: str = Field(min_length=12, max_length=6000)
+    run_id: int | None = None
+
+
+@r.post("/{tid}/verify")
+def verify_task(tid: int, body: TaskVerificationIn, db: Session = Depends(get_db), user=Depends(current_user)):
+    """Record a human-reviewed check against the task's current acceptance criteria."""
+    t = get_or_404(db, Task, tid)
+    run = get_or_404(db, AgentRun, body.run_id) if body.run_id else None
+    if run and run.task_id != t.id:
+        raise HTTPException(400, "The selected agent run does not belong to this task")
+    if run and run.status in ("queued", "running"):
+        raise HTTPException(400, "An unfinished agent run cannot be used as verification evidence")
+    if body.outcome == "passed" and run and (run.status != "completed" or not run.output):
+        raise HTTPException(400, "A passing run-linked verification requires a completed run with output")
+    if len(body.evidence.strip()) < 12:
+        raise HTTPException(400, "Verification evidence must contain at least 12 non-space characters")
+    if body.outcome == "passed" and t.status in ("proposed", "rejected", "cancelled"):
+        raise HTTPException(400, f"A {t.status} task cannot be completed")
+    now = datetime.now(timezone.utc)
+    verification = TaskVerification(task_id=t.id, run_id=run.id if run else None,
+                                    verifier_user_id=user.id, outcome=body.outcome,
+                                    evidence=redact(body.evidence.strip()), criteria_snapshot=t.criteria or "")
+    db.add(verification)
+    db.flush()
+    if body.outcome == "passed":
+        try:
+            apply_task_update(db, t, {"status": "done"}, f"user:{user.username}")
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        verification.used_at = verification.used_at or now
+    elif t.status == "done":
+        apply_task_update(db, t, {"status": "in_progress"}, f"user:{user.username}")
+    t.history = [*t.history, {"at": now.isoformat(), "by": f"user:{user.username}",
+                              "event": f"verification #{verification.id} {body.outcome}"}]
+    records.sync(db, t)
+    events.log(db, "task.verification_recorded", f"Task verification {body.outcome}: {t.title}",
+               entity_type="task", entity_id=t.id, actor=f"user:{user.username}",
+               data={"verification_id": verification.id, "run_id": run.id if run else None})
+    db.commit()
+    return row(verification, task_status=t.status)
 
 
 @r.post("/{tid}/breakdown")

@@ -44,7 +44,7 @@ def test_dependencies_block_and_show_as_waiting(client):
     agent_id = client.get("/api/agents").json()[0]["id"]
     r = client.post(f"/api/tasks/{b['id']}/run", json={"agent_id": agent_id})
     assert r.status_code == 400 and "waiting on" in r.json()["detail"]
-    client.patch(f"/api/tasks/{a['id']}", json={"status": "done"})
+    client.post(f"/api/tasks/{a['id']}/verify", json={"outcome": "passed", "evidence": "Foundation deliverable reviewed against the dependency acceptance conditions."})
     assert all(t["waiting_on"] == [] for t in client.get("/api/tasks", params={"project_id": pid}).json()["items"])
 
 
@@ -66,7 +66,7 @@ def test_project_health_is_explained_by_signals(client):
 def test_briefing_is_grounded_saved_and_survives_a_provider_failure(client, fake_llm, monkeypatch):
     pid = _project(client, "Brief project")
     t = client.post("/api/tasks", json={"title": "Ship the brief", "project_id": pid}).json()
-    client.patch(f"/api/tasks/{t['id']}", json={"status": "done"})
+    client.post(f"/api/tasks/{t['id']}/verify", json={"outcome": "passed", "evidence": "Brief shipment requirements were reviewed and met."})
     fake = fake_llm([{"text": "## Summary\nShipped [task#%d]." % t["id"]}])
     b = client.post("/api/intelligence/briefings", json={"kind": "project", "project_id": pid, "save": True}).json()
     assert f"[task#{t['id']}] Ship the brief" in b["facts"] and "Shipped" in b["text"] and b["error"] is None
@@ -231,17 +231,32 @@ def test_overview_and_diagnostics_report_real_state(client):
 def test_agent_retry_save_and_performance(client, db, fake_llm, monkeypatch):
     from nexus.models import Agent, AgentRun
     from nexus.services import agents
-    fake_llm([{"text": "Findings: X beats Y."}, {"text": "Findings again."}])
+    fake_llm([{"text": "Findings: X beats Y."}])
     a = db.query(Agent).filter_by(slug="research").one()
+    monkeypatch.setattr(agents._pool, "submit", lambda *a, **k: None)  # execute synchronously below
     run = agents.start(db, a, "Compare X and Y")
     agents.execute(db, db.get(AgentRun, run.id))
     db.refresh(run)
     assert run.status == "completed"
+    attempt = client.get(f"/api/agents/runs/{run.id}").json()["attempts"][0]
+    assert attempt["status"] == "completed" and attempt["verification_status"] == "unverified"
+    assert attempt["model"] == run.model and attempt["tokens_in"] == 10 and attempt["tokens_out"] == 5
     saved = client.post(f"/api/agents/runs/{run.id}/save", json={"category": "research"}).json()
     doc = client.get(f"/api/documents/{saved['document_id']}").json()
     assert doc["category"] == "research" and "X beats Y" in doc["text"] and f"run #{run.id}" in doc["text"]
-    monkeypatch.setattr(agents._pool, "submit", lambda *a, **k: None)  # the retried run itself is not under test
-    new = client.post(f"/api/agents/runs/{run.id}/retry").json()
-    assert new["input"] == "Compare X and Y" and new["id"] != run.id
+    unchanged = client.post(f"/api/agents/runs/{run.id}/retry", json={
+        "revised_input": run.input, "failure_evidence": "No changed request was provided.",
+    })
+    assert unchanged.status_code == 400
+    retried = client.post(f"/api/agents/runs/{run.id}/retry", json={
+        "revised_input": "Compare X and Y and address gaps in the earlier comparison.",
+        "failure_evidence": "The earlier response did not include sources or a comparison of the criteria.",
+    })
+    assert retried.status_code == 200
+    new = retried.json()
+    assert new["input"] != run.input and new["id"] != run.id and new["retry_of_run_id"] == run.id
+    assert new["retry_evidence"].startswith("The earlier response")
     perf = client.get(f"/api/agents/{a.id}").json()["performance"]
     assert perf["retries"] >= 1 and perf["avg_seconds"] is not None
+    # Leave no queued work for the recovery supervisor after the fake provider is removed.
+    assert client.post(f"/api/agents/runs/{new['id']}/cancel").json()["status"] == "cancelled"

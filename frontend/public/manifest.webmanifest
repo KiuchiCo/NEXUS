@@ -1,7 +1,7 @@
 {
-  "name": "NEXUS",
-  "short_name": "NEXUS",
-  "description": "Your private AI workspace that remembers your work.",
+  "name": "J.A.R.V.I.S.",
+  "short_name": "JARVIS",
+  "description": "Your personal AI assistant, powered by the NEXUS Intelligence Core.",
   "id": "/",
   "start_url": "/",
   "scope": "/",

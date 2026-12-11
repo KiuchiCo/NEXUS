@@ -9,7 +9,7 @@ import { Badge, Button, Card, Confirm, MoreOptions, cx, Dialog, Drawer, EmptySta
   PriorityBadge, Progress, SectionTitle, Select, StatusBadge, Textarea, useToast } from '../components/ui'
 
 const COLUMNS = [['proposed', 'Proposed'], ['backlog', 'Backlog'], ['todo', 'To do'], ['in_progress', 'In progress'], ['blocked', 'Blocked'], ['done', 'Completed']] as const
-const EDIT_STATUSES = [['backlog', 'Backlog'], ['todo', 'To do'], ['in_progress', 'In progress'], ['blocked', 'Blocked'], ['done', 'Completed'], ['cancelled', 'Cancelled']] as const
+const EDIT_STATUSES = [['backlog', 'Backlog'], ['todo', 'To do'], ['in_progress', 'In progress'], ['blocked', 'Blocked'], ['cancelled', 'Cancelled']] as const
 const PRIORITIES = ['low', 'medium', 'high', 'critical']
 
 export default function Tasks() {
@@ -57,7 +57,7 @@ export default function Tasks() {
             return (
               <div key={status} className="w-64 shrink-0 rounded-xl border border-line bg-surface/60 p-2"
                 onDragOver={e => e.preventDefault()}
-                onDrop={e => { const id = +e.dataTransfer.getData('task'); const t = items.find((x: any) => x.id === id); if (t && t.status !== status && status !== 'proposed') move.mutate({ id, status: t.status === 'proposed' && status === 'todo' ? 'todo_approve' : status }) }}>
+                onDrop={e => { const id = +e.dataTransfer.getData('task'); const t = items.find((x: any) => x.id === id); if (t && status === 'done') setParams({ open: String(id) }); else if (t && t.status !== status && status !== 'proposed') move.mutate({ id, status: t.status === 'proposed' && status === 'todo' ? 'todo_approve' : status }) }}>
                 <div className="flex items-center justify-between px-2 pb-2 pt-1 text-[12.5px] font-medium text-ink-2">{label}<span className="text-muted">{col.length}</span></div>
                 <div className="space-y-2">
                   {col.map((t: any) => (
@@ -67,6 +67,7 @@ export default function Tasks() {
                       <div className="text-[13.5px] font-medium leading-snug">{t.title}</div>
                       <div className="mt-2 flex flex-wrap items-center gap-1.5">
                         <PriorityBadge priority={t.priority} />
+                        {t.status === 'done' && t.verified === false && <Badge tone="amber">verification needed</Badge>}
                         {t.due_date && <span className={cx('text-[11.5px]', new Date(t.due_date) < new Date() && t.status !== 'done' ? 'text-bad' : 'text-muted')}>{date(t.due_date)}</span>}
                         {t.created_by !== 'user' && <Badge tone="blue">{t.created_by.replace('agent:', '')}</Badge>}
                         {t.waiting_on?.length > 0 && <Badge tone="amber">waiting on {t.waiting_on.length}</Badge>}
@@ -126,7 +127,7 @@ export function TaskEditor({ task, onClose }: { task: any; onClose: () => void }
         <Field label="Project"><Select value={f.project_id ?? ''} onChange={set('project_id')}><option value="">No project</option>{projects.data?.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select></Field>
         <MoreOptions open={more} onToggle={() => setMore(m => !m)} what="status, agent, dependencies, completion criteria, notes" className="md:col-span-3" />
         {more && <>
-        <Field label="Status"><Select value={f.status} onChange={set('status')}>{EDIT_STATUSES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></Field>
+        <Field label="Status"><Select value={f.status} onChange={set('status')}>{f.status === 'done' && <option value="done">Completed (verified)</option>}{EDIT_STATUSES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></Field>
         <Field label="Assigned agent" hint="Optional. An agent can then work on it with “Run with agent”."><Select value={f.assigned_agent_id ?? ''} onChange={set('assigned_agent_id')}><option value="">Unassigned</option>{agents.data?.map((a: any) => <option key={a.id} value={a.id}>{a.name}</option>)}</Select></Field>
         <Field label="Parent task"><Select value={f.parent_id ?? ''} onChange={set('parent_id')}><option value="">None (top level)</option>{candidates.map((t: any) => <option key={t.id} value={t.id}>{t.title}</option>)}</Select></Field>
         <Field label="Depends on" className="md:col-span-3" hint="Hold ⌘/Ctrl to select several.">
@@ -149,8 +150,11 @@ function TaskDrawer({ id, onClose, onEdit }: { id: number; onClose: () => void; 
   const qc = useQueryClient()
   const toast = useToast()
   const [confirm, setConfirm] = useState(false)
+  const [verifyOpen, setVerifyOpen] = useState(false)
+  const [verifyEvidence, setVerifyEvidence] = useState('')
+  const [verifyRunId, setVerifyRunId] = useState('')
   const del = useMutation({ mutationFn: () => api.del(`/tasks/${id}`), onSuccess: () => { toast('Task deleted'); qc.invalidateQueries({ queryKey: ['tasks'] }); onClose() } })
-  const status = useMutation({ mutationFn: (s: string) => api.patch(`/tasks/${id}`, { status: s }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['tasks'] }); qc.invalidateQueries({ queryKey: ['task', id] }) } })
+  const status = useMutation({ mutationFn: (s: string) => api.patch(`/tasks/${id}`, { status: s }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['tasks'] }); qc.invalidateQueries({ queryKey: ['task', id] }) }, onError: (e: Error) => toast(e.message, 'error') })
   const [runAgent, setRunAgent] = useState('')
   const refresh = () => { qc.invalidateQueries({ queryKey: ['tasks'] }); qc.invalidateQueries({ queryKey: ['task', id] }) }
   const execute = useMutation({
@@ -163,6 +167,15 @@ function TaskDrawer({ id, onClose, onEdit }: { id: number; onClose: () => void; 
   })
   const decide = useMutation({ mutationFn: ({ sid, ok }: { sid: number; ok: boolean }) => api.post(`/tasks/${sid}/${ok ? 'approve' : 'reject'}`), onSuccess: refresh })
   const t = q.data
+  const latestCompletedRunId = t?.runs?.find((run: any) => run.status === 'completed')?.id
+  useEffect(() => { setVerifyRunId(latestCompletedRunId ? String(latestCompletedRunId) : '') }, [latestCompletedRunId])
+  const verify = useMutation({
+    mutationFn: (outcome: 'passed' | 'failed') => api.post(`/tasks/${id}/verify`, {
+      outcome, evidence: verifyEvidence, run_id: verifyRunId ? +verifyRunId : null,
+    }),
+    onSuccess: (result: any) => { toast(result.outcome === 'passed' ? 'Task completed with verification evidence' : 'Failed verification recorded'); setVerifyOpen(false); setVerifyEvidence(''); refresh() },
+    onError: (e: Error) => toast(e.message, 'error'),
+  })
   return (
     <Drawer open onClose={onClose} title={t?.title ?? 'Task'} actions={t && <>
       <IconButton label="Edit" onClick={() => onEdit(t)}><Pencil className="size-4" /></IconButton>
@@ -174,13 +187,31 @@ function TaskDrawer({ id, onClose, onEdit }: { id: number; onClose: () => void; 
               <button key={v} onClick={() => status.mutate(v)} disabled={t.status === 'proposed'}
                 className={cx('rounded-md border px-2.5 py-1 text-[12.5px]', t.status === v ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line text-ink-2 hover:bg-sunken', t.status === 'proposed' && 'opacity-40')}>{l}</button>
             ))}
+            {t.status === 'done' ? <Button size="sm" variant="ghost" onClick={() => status.mutate('in_progress')}>Reopen</Button>
+              : !['proposed', 'cancelled', 'rejected'].includes(t.status) && <Button size="sm" variant="primary" icon={<Check className="size-3.5" />} onClick={() => setVerifyOpen(v => !v)}>Complete with evidence</Button>}
           </div>
           {t.description && <p className="whitespace-pre-wrap text-[14px] text-ink-2">{t.description}</p>}
           <Meta items={[['Status', <StatusBadge status={t.status} />], ['Priority', <PriorityBadge priority={t.priority} />], ['Due', date(t.due_date)],
             ['Project', t.project_id ? <Link className="text-accent hover:underline" to={`/projects/${t.project_id}`}>{projects.data?.find((p: any) => p.id === t.project_id)?.name ?? `#${t.project_id}`}</Link> : '—'],
             ['Agent', agents.data?.find((a: any) => a.id === t.assigned_agent_id)?.name ?? '—'], ['Progress', `${t.progress}%`],
             ['Created by', t.created_by], ['Completed', t.completed_at ? datetime(t.completed_at) : '—']]} />
+          {t.status === 'done' && !t.verifications?.some((v: any) => v.outcome === 'passed' && v.criteria_snapshot === t.criteria) &&
+            <Card><p className="text-[13px] text-amber">This task's historical status is done, but no passing verification is recorded for its current criteria. Reopen it to review and record evidence.</p></Card>}
           {t.criteria && <section><SectionTitle>Done when</SectionTitle><p className="whitespace-pre-wrap text-[13.5px] text-ink-2">{t.criteria}</p></section>}
+          {verifyOpen && <Card>
+            <SectionTitle>Verify task completion</SectionTitle>
+            <p className="mb-3 text-[12.5px] text-muted">Review the result against the task criteria. The agent's response alone is not verification. Record evidence for either outcome.</p>
+            <div className="space-y-3">
+              {t.runs.some((run: any) => run.status === 'completed') && <Field label="Agent result to review"><Select value={verifyRunId} onChange={e => setVerifyRunId(e.target.value)}><option value="">Manual or external evidence</option>{t.runs.filter((run: any) => run.status === 'completed').map((run: any) => <option key={run.id} value={run.id}>Run #{run.id} · {agents.data?.find((a: any) => a.id === run.agent_id)?.name}</option>)}</Select></Field>}
+              <Field label="Verification evidence" hint="Describe the check performed and what confirmed or failed the acceptance criteria."><Textarea rows={4} value={verifyEvidence} onChange={e => setVerifyEvidence(e.target.value)} /></Field>
+              <div className="flex flex-wrap gap-2"><Button size="sm" variant="ghost" disabled={verifyEvidence.trim().length < 12} loading={verify.isPending} onClick={() => verify.mutate('failed')}>Record failed check</Button>
+                <Button size="sm" variant="primary" disabled={verifyEvidence.trim().length < 12} loading={verify.isPending} onClick={() => verify.mutate('passed')}>Verify and complete</Button></div>
+            </div>
+          </Card>}
+          {t.verifications?.length > 0 && <section><SectionTitle>Verification history</SectionTitle><ul className="space-y-2">{t.verifications.map((v: any) => <li key={v.id} className="rounded-md border border-line p-3 text-[12.5px]">
+            <div className="mb-1 flex items-center gap-2"><Badge tone={v.outcome === 'passed' ? 'green' : 'amber'}>{v.outcome}</Badge><span className="text-muted">{datetime(v.created_at)}{v.verifier_user_id ? ` · user #${v.verifier_user_id}` : ''}{v.run_id ? ` · run #${v.run_id}` : ''}</span></div>
+            <p className="whitespace-pre-wrap text-ink-2">{v.evidence}</p>
+          </li>)}</ul></section>}
           {!['proposed', 'done', 'cancelled', 'rejected'].includes(t.status) && (
             <div className="flex flex-wrap items-center gap-2">
               <Select className="h-9 w-48 text-[13px]" aria-label="Agent to run this task" value={runAgent || t.assigned_agent_id || ''} onChange={e => setRunAgent(e.target.value)}>

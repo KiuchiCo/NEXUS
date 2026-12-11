@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from .. import events
 from ..models import (ActionState, Agent, AgentRun, Approval, Conversation, Decision, Document, Integration, Memory, Project,
-                      Provider, Task, WorkflowRun)
+                      Provider, Task, TaskVerification, WorkflowRun)
 from ..security import redact
 from . import documents, graphify, indexing, providers, records
 from .memory import _overlap as memory_overlap
@@ -33,7 +33,21 @@ def waiting_on(db: Session, tasks: list[Task]) -> dict[int, list[Task]]:
     """Unfinished dependencies per task, in one query."""
     dep_ids = {d for t in tasks for d in (t.depends_on or [])}
     deps = {d.id: d for d in db.scalars(select(Task).where(Task.id.in_(dep_ids)))} if dep_ids else {}
-    return {t.id: [deps[d] for d in t.depends_on or [] if d in deps and deps[d].status not in ("done", "cancelled")] for t in tasks}
+    verified = verified_task_ids(db, [d for d in deps.values() if d.status == "done"])
+    return {t.id: [deps[d] for d in t.depends_on or [] if d in deps and
+                   (deps[d].status != "cancelled" and (deps[d].status != "done" or d not in verified))]
+            for t in tasks}
+
+
+def verified_task_ids(db: Session, tasks: list[Task]) -> set[int]:
+    """Return tasks with an applied passing verification against their current criteria."""
+    ids = [t.id for t in tasks]
+    if not ids:
+        return set()
+    return set(db.scalars(select(TaskVerification.task_id).join(Task, Task.id == TaskVerification.task_id)
+                          .where(TaskVerification.task_id.in_(ids), TaskVerification.outcome == "passed",
+                                 TaskVerification.used_at.is_not(None),
+                                 TaskVerification.criteria_snapshot == Task.criteria)).all())
 
 
 def actions(db: Session, project_id: int | None = None, include_hidden: bool = False) -> list[dict]:
@@ -63,6 +77,17 @@ def actions(db: Session, project_id: int | None = None, include_hidden: bool = F
     if proposed:
         add("tasks:proposed", "review", 50, f"{len(proposed)} suggested task(s) to approve",
             "Agents and plans suggest tasks; they stay out of your list until approved.", "/tasks")
+
+    completed_q = select(Task).where(Task.status == "done")
+    if project_id:
+        completed_q = completed_q.where(Task.project_id == project_id)
+    completed_candidates = list(db.scalars(completed_q))
+    verified_done = verified_task_ids(db, completed_candidates)
+    for t in completed_candidates:
+        if t.id not in verified_done:
+            add(f"task:unverified:{t.id}", "review", 74, f"Verify historical completion: {t.title}",
+                "This task is marked done, but has no passing verification against its current criteria.",
+                f"/tasks?open={t.id}", project=t.project_id, ref={"ref_type": "task", "ref_id": t.id}, verbs=("open",))
 
     q = select(Task).where(Task.status.in_(OPEN))
     if project_id:
@@ -152,8 +177,10 @@ def project_health(db: Session, p: Project) -> dict:
     """Transparent: a list of signals with the numbers behind them, and a status derived from simple rules."""
     now = _now()
     tasks = list(db.scalars(select(Task).where(Task.project_id == p.id, Task.status.not_in(["proposed", "rejected", "cancelled"]))))
-    done = [t for t in tasks if t.status == "done"]
-    open_ = [t for t in tasks if t.status in OPEN + ["backlog"]]
+    verified = verified_task_ids(db, [t for t in tasks if t.status == "done"])
+    done = [t for t in tasks if t.status == "done" and t.id in verified]
+    unverified_done = [t for t in tasks if t.status == "done" and t.id not in verified]
+    open_ = [t for t in tasks if t.status in OPEN + ["backlog"]] + unverified_done
     overdue = [t for t in open_ if t.due_date and t.due_date < now]
     waits = waiting_on(db, open_)
     soon = now + timedelta(days=7)  # same rule as the Action Centre: queued plan steps are not blockers yet
@@ -165,7 +192,9 @@ def project_health(db: Session, p: Project) -> dict:
                             db.scalar(select(func.max(Document.created_at)).where(Document.project_id == p.id))] if x])
     idle = (now - last).days
     signals = [
-        {"label": "Progress", "ok": True, "detail": f"{len(done)} of {len(tasks)} tasks done"},
+        {"label": "Progress", "ok": not unverified_done,
+         "detail": f"{len(done)} verified complete of {len(tasks)} tasks" +
+                   (f"; {len(unverified_done)} marked done without current verification" if unverified_done else "")},
         {"label": "Deadlines", "ok": not overdue, "detail": f"{len(overdue)} overdue task(s)" if overdue else "Nothing overdue"},
         {"label": "Blockers", "ok": not blocked, "detail": f"{len(blocked)} blocked or waiting" if blocked else "No blockers"},
         {"label": "Milestones", "ok": not late_ms, "detail": f"{len(late_ms)} past due" if late_ms
@@ -178,7 +207,7 @@ def project_health(db: Session, p: Project) -> dict:
         status = "not_started"
     elif len(overdue) >= 3 or late_ms:
         status = "off_track"
-    elif overdue or blocked or idle > 21:
+    elif overdue or blocked or idle > 21 or unverified_done:
         status = "at_risk"
     else:
         status = "on_track"
@@ -223,8 +252,10 @@ def gather(db: Session, kind: str, project_id: int | None = None, conversation_i
         h = project_health(db, p)
         f["project"] = {"id": p.id, "name": p.name, "status": p.status, "description": p.description[:600],
                         "objectives": p.objectives, "health": h["status"], "signals": [f"{s['label']}: {s['detail']}" for s in h["signals"]]}
-    f["completed"] = [f"[task#{t.id}] {t.title}" for t in db.scalars(
-        select(Task).where(Task.status == "done", Task.completed_at >= since, scope(Task.project_id)).limit(15))]
+    completed = list(db.scalars(select(Task).where(Task.status == "done", Task.completed_at >= since,
+                                                  scope(Task.project_id)).limit(50)))
+    verified = verified_task_ids(db, completed)
+    f["completed"] = [f"[task#{t.id}] {t.title}" for t in completed if t.id in verified][:15]
     f["decisions"] = [f"[decision#{d.id}] {d.title}: {d.decision[:160]} ({d.status})" for d in db.scalars(
         select(Decision).where(Decision.created_at >= since, scope(Decision.project_id)).limit(10))]
     f["learned"] = [f"[memory#{m.id}] {m.title}" for m in db.scalars(

@@ -34,10 +34,11 @@ export default function MemoryPage() {
   const review = (stats.data?.by_status?.proposed ?? 0) + (stats.data?.by_status?.needs_review ?? 0)
 
   return (
-    <>
-      <PageHeader eyebrow="Knowledge" title="Memory"
-        description="Everything NEXUS knows about you and your work. Saved facts, preferences and decisions here are used to answer your questions. Chats are only remembered when you choose to save them."
-        actions={<><Button icon={<Upload className="size-4" />} onClick={() => setImporting(true)}>Import</Button>
+    <div className="hud">
+      <PageHeader eyebrow="Knowledge" title="Memory Centre"
+        description="Search NEXUS memories, inspect their sources and review proposed changes."
+        actions={<><Link to="/documents" className="hud-shortcut">Shared knowledge</Link>
+          <Link to="/settings?tab=data" className="hud-shortcut">Export and retention</Link><Button icon={<Upload className="size-4" />} onClick={() => setImporting(true)}>Import</Button>
           <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditing({})}>Remember something</Button></>} />
       {importing && <ImportDialog onClose={() => setImporting(false)} />}
 
@@ -46,9 +47,9 @@ export default function MemoryPage() {
       {tab === 'browse' ? (
         <>
           <div className="mb-4 flex flex-wrap gap-2">
-            <div className="relative min-w-60 flex-1">
+            <div className="relative min-w-0 flex-[1_1_14rem]">
               <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" />
-              <Input className="pl-9" placeholder="Filter by title or content" value={filters.q} onChange={e => setFilters(f => ({ ...f, q: e.target.value }))} />
+              <Input className="pl-9" aria-label="Search memory by title or content" placeholder="Filter by title or content" value={filters.q} onChange={e => setFilters(f => ({ ...f, q: e.target.value }))} />
             </div>
             <Select className="w-48" value={filters.layer} onChange={e => setFilters(f => ({ ...f, layer: e.target.value }))} aria-label="Kind">
               <option value="">Everything you saved</option><option value="semantic">Facts & preferences</option><option value="procedural">How-tos & instructions</option>
@@ -101,7 +102,7 @@ export default function MemoryPage() {
 
       {openId && <MemoryDrawer id={+openId} onClose={() => setParams({})} onEdit={m => setEditing(m)} />}
       {editing && <MemoryEditor memory={editing} onClose={() => setEditing(null)} />}
-    </>
+    </div>
   )
 }
 

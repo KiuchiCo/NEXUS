@@ -1,0 +1,55 @@
+# Session 02 — NEXUS & Database
+
+Status: Wave 1 — migration safety and memory integrity review. Read the complete version 2.1 spec, focusing sections 5, 20, 24, 30. Review f1c0d2a84b63 without applying it. Establish memory authority, inventory/backup evidence and isolated test requirements. No production writes, destructive actions or cutover. Report actual findings and evidence here; worktree is isolated.
+
+## Wave 1 findings · 11 December 2026
+
+**Static review complete. Populated migration rehearsal pending.** The original NEXUS store remains authoritative. Session 02 read the specification and inspected the dirty snapshot at `7f48d811d04de3aa262ca6d6cdf0331c3e1d9aa8`, without running Alembic, starting a service or connecting to a database.
+
+- The 15 migration files form a single chain. The lease revision follows `e73a91d2c640`. Its upgrade adds three nullable indexed fields to `agent_runs` (owner, heartbeat, expiry) and a required integer timeout with server default 900 seconds. They match the ORM. There is no memory, graph, embedding or provenance DML. Downgrade discards the four fields and any lease evidence accumulated after upgrade. [Revision](../../../backend/migrations/versions/f1c0d2a84b63_worker_leases.py)
+- The configured source defaults to PostgreSQL 17 with pgvector, database `nexus`, loopback port 5433, Compose volume `nexus_pg`. Runtime target identity, live counts and the applied revision remain unverified. The source code graph and the PostgreSQL user knowledge graph are separate. [Compose](../../../docker-compose.yml) · [Alembic configuration](../../../backend/migrations/env.py)
+- In the primary checkout's private 10 December backup directory, the archive SHA-256 matched its sidecar. All three stored manifests passed canonical digest and unique-key/count checks. The post-restore source and restored manifests agreed exactly across 14 tables and 95 file entries. They describe 1,214 memories, 507 versions, 1,253 source links, 3,302 search rows, 1,530 nodes, 3,667 edges, 20 documents, 6 projects, 45 tasks, 40 decisions, 31 conversations, 610 messages, 51 runs and 3,476 activity events. The earlier pre-dump manifest differed from the restore in seven tables, including memories. Use a shared snapshot for the next dump and source manifest.
+- The prior report records authenticated decryption, 95 archive file checks, a same-instance restore, and one exact/hybrid retrieval and bounded graph comparison. Session 02 verified stored evidence only. Separate-instance restoration, off-device backup and key custody, broader retrieval, access-denial tests and measured recovery targets remain open. The hash writer covers supplied fields and tables. Verify schema, indexes, identities, grants and configuration separately. Preserve creator, privacy and project attribution. The current memory schema has no per-memory user foreign key. [Backup report](../../JARVIS_MIGRATION.md) · [Manifest writer](../../../scripts/jarvis_memory_manifest.py)
+- The initial verifier ignored `tables_ok` when setting its exit status. The follow-up below corrects this in the Session 02 worktree. The historical counts above came from direct manifest comparison. [Verifier](../../../scripts/verify_jarvis_backup.py)
+
+## Session 05 candidate and migration prerequisites
+
+I rehashed the Session 05 migration. Its SHA-256 matches the reviewed file, `0f84a2a6a7b16a450f6bc8fbdba47e8e34dc04026eca6e3aa570c60ae34af437`. Static inspection confirms that a run's own valid unexpired lease survives the expiry check until its deadline. Missing owner or expiry activates the 90-second age check from `started_at` (fallback `created_at`). A missing heartbeat alone does not activate it. An already elapsed run timeout takes precedence for a missing lease. Parent interruption can also cancel descendants.
+
+1. Before starting lease-aware binaries, stop all old dispatchers, schedulers and workers from accepting work, drain them, then reconcile the IDs and external receipts of remaining running jobs. A legacy job older than 90 seconds can be terminalized on the first sweep. Deployment does not start a fresh grace period. Keep autoscheduled or queued work from dispatching during database validation.
+2. Rehearse against a populated restore on a separate pgvector instance with a fresh volume, clone-only credentials and isolated file mounts. Verify server, database, schema, extension and the actual parent revision. Review any intervening revisions separately. Keep an untouched parent-state copy. The test suite resets its target schema and the startup script upgrades to head. Run neither against preservation evidence. [Test fixture](../../../backend/tests/conftest.py) · [Start script](../../../scripts/nexus-start.sh)
+3. Apply the exact revision only in a separately authorized rehearsal. Bound lock and statement waits and measure blocking under representative load. PostgreSQL holds the column-add lock through all three ordinary index builds. Verify rollback after an interrupted attempt and successful retry on a disposable copy. [PostgreSQL 17 ALTER TABLE](https://www.postgresql.org/docs/17/sql-altertable.html) · [CREATE INDEX](https://www.postgresql.org/docs/17/sql-createindex.html)
+4. Verify the revision marker, column types, nullability, default and three valid indexes before enabling any new binary. Compare every original run column by ID and confirm null owner/heartbeat/expiry and a 900-second timeout on each inherited row. Reconcile all other data and file hashes, including content, timestamps, metadata, ownership, privacy, embeddings, provenance, graph endpoints and permissions. Exercise representative exact, semantic and graph retrieval plus access-denial cases on the copy. Stop on unexplained differences.
+5. ORM-created test databases support runtime verification. They leave upgrade DDL, populated-row compatibility, lock behavior and restore-based rollback untested. Keep these results separate in the Director's handover. No migration, production write or cutover was performed in this review.
+
+## Backup verifier fix · 11 December 2026
+
+The verifier now exits 1 when the restored rows differ, while preserving the JSON report. A changed row at the same key and count reports the table name, both counts and one changed row. The CLI tests check that stdout omits fixture keys and row text and that stderr is empty. The follow-up used temporary synthetic manifests and tar files under `/private/tmp`. It did not access existing backups or the database. Restoration on a separate PostgreSQL instance remains open. [CLI tests](../../../scripts/tests/test_verify_jarvis_backup.py)
+
+From the root of `jarvis/nexus-memory`, I ran this command before and after the fix.
+
+```sh
+TMPDIR=/private/tmp python3 -B -m unittest discover -s scripts/tests -p test_verify_jarvis_backup.py -v
+```
+
+Before the fix, one of five tests failed because the changed-row CLI returned 0. After the fix, all five passed and the test command exited 0.
+
+| Synthetic CLI case | Observed exit after fix |
+|---|---:|
+| Identical valid manifests and matching archive | 0 |
+| Changed restored row, both checksums valid | 1 |
+| Invalid restored-manifest checksum, identical rows | 1 |
+| Changed archive content, identical manifests | 1 |
+| Matching source and archive, optional restored manifest omitted | 0 |
+
+## Approval dispatch receipts · constraints for Session 00
+
+At this handover, the primary checkout and Session 01's migration directories both end at the worker-lease revision. Independent review of the exact receipt revision is pending. This assessment used repository files only.
+
+Session 01 proposes nullable binding and receipt fields on approvals, with a workflow revision or snapshot where needed. This is compatible in principle if null means historical/unknown and cannot become eligible for automatic dispatch. A single approval row can hold the claim using a conditional transition keyed by its primary key. If a mutable workflow revision is used, verify that all edits affecting the approved action advance the revision atomically. A revision initialized during migration cannot attest to the definition a legacy user saw. The observed primary source head is `f1c0d2a84b63`. Recheck it on receipt of the candidate because other revisions are uncommitted.
+
+1. **Preserve legacy decisions.** Retain approval IDs, original request payloads, requester, run links, decisions, timestamps, results and audit history. The current workflow path commits approval before resuming the run, and the tool path can invoke the handler before committing its result. An old approved row with no receipt or result therefore has an ambiguous execution history. Never enqueue it from absence of evidence. A pending legacy workflow approval that cannot be bound to the exact action should require fresh review, with the original record retained. [Decision paths](../../../backend/nexus/api/workflows.py) · [Workflow resume](../../../backend/nexus/services/workflows.py)
+2. **Enforce one claim in PostgreSQL.** Accept a decision only from pending and persist the decision and its durable dispatch intent atomically. Enforce one claim per logical approved operation, including across processes. Bind it to the exact resolved action, arguments, target, principal and source run or workflow step/version. Recheck cancellation and current authorization at dispatch. Retain minimal references/digests in receipts and preserve their provenance if linked objects disappear. Review delete behavior and any API serializer exposing new fields. [Current models](../../../backend/nexus/models.py)
+3. **Define the crash boundary.** Distinguish work known to be undispatched from work that may have reached an adapter. A database claim alone cannot prove what an external service did. Persist the dispatch identity before calling the adapter. Reconcile an uncertain outcome using a downstream receipt or supported idempotency key before any retry. Rejected decisions must never dispatch.
+4. **Review the exact upgrade and rollout.** Confirm the effective Alembic parent, single head, ORM parity, locks and index/constraint cost. Check that legacy rows gain no actionable defaults and that downgrade cannot silently discard relied-on receipts. Disable old decision/dispatch paths across all instances during rollout and application rollback. They can bypass the new claim. Keep memory, vectors, files, graph, permissions and operational history intact.
+5. **Require independent evidence.** On a populated isolated parent-state clone, compare original row fields, IDs, relationships and full table manifests before and after. Include approvals in each legacy status, missing run links and an approved row with no stored result. In separate synthetic runtime tests with inert adapters, exercise parallel approvals, approve/reject races, duplicate requests, crashes around the adapter boundary and edited workflow steps. The acceptance result is one durable decision, at most one logical dispatch, and an explicit reconciliation state wherever execution is uncertain. The independent restore gap remains open.

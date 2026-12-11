@@ -70,26 +70,31 @@ function NamingCard({ pid }: { pid: number }) {
 export default function Projects() {
   const [params, setParams] = useSearchParams()
   const [status, setStatus] = useState('')
+  const [search, setSearch] = useState('')
   const [editing, setEditing] = useState<any | null>(null)
   useEffect(() => { if (params.get('new')) { setEditing({}); setParams({}, { replace: true }) } }, [params, setParams])
   const q = useQuery({ queryKey: ['projects', status], queryFn: () => api.get('/projects', { status }) })
 
+  const filtered = q.data?.filter((project: any) =>
+    `${project.name} ${project.description ?? ''}`.toLowerCase().includes(search.trim().toLowerCase()))
+
   return (
-    <>
-      <PageHeader eyebrow="Persistent context" title="Projects" description="Each project carries its objectives, tasks, decisions, documents and memories, so any agent can pick up where the last one left off."
+    <div className="hud">
+      <PageHeader title="Projects"  description="Each project carries its objectives, tasks, decisions, documents and memories, so any agent can pick up where the last one left off."
         actions={<>
           <Select className="w-36" value={status} onChange={e => setStatus(e.target.value)} aria-label="Status"><option value="">All statuses</option>{STATUSES.map(s => <option key={s}>{s}</option>)}</Select>
           <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditing({})}>New project</Button></>} />
+      <Input className="mb-4 max-w-sm" value={search} onChange={e => setSearch(e.target.value)} aria-label="Search projects" placeholder="Search projects" />
       {q.isLoading ? <Loading /> : q.isError ? <ErrorState error={q.error} retry={() => q.refetch()} /> : !q.data.length ? (
         <EmptyState icon={<FolderKanban className="size-7" />} title="No projects yet" action={<Button variant="primary" onClick={() => setEditing({})}>Create a project</Button>}>
           Projects give your agents durable context: what you are building, why, and what has been decided.
         </EmptyState>
-      ) : (
+      ) : !filtered?.length ? <p className="text-sm text-muted">No projects match this search.</p> : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {q.data.map((p: any) => (
+          {filtered.map((p: any) => (
             <Link key={p.id} to={`/projects/${p.id}`} className="group">
               <Card className="h-full transition-colors group-hover:border-line-strong">
-                <div className="mb-2 flex items-start justify-between gap-3">
+                <div className="mb-2 flex flex-wrap items-start justify-between gap-3">
                   <h3 className="flex items-center gap-2 font-semibold text-[19px] leading-snug group-hover:text-accent"><span aria-hidden className="size-2.5 shrink-0 rounded-full" style={{ background: p.color ?? '#64748b', boxShadow: `0 0 8px ${p.color ?? 'transparent'}` }} />{p.name}</h3>
                   <div className="flex shrink-0 gap-1.5">{['at_risk', 'off_track'].includes(p.health) && <Badge tone={HEALTH[p.health][0]} dot>{HEALTH[p.health][1]}</Badge>}<StatusBadge status={p.status} /></div>
                 </div>
@@ -102,7 +107,7 @@ export default function Projects() {
         </div>
       )}
       {editing && <ProjectEditor project={editing} onClose={() => setEditing(null)} />}
-    </>
+    </div>
   )
 }
 

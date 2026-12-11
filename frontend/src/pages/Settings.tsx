@@ -151,6 +151,7 @@ function ProviderDialog({ kinds, provider, onClose }: { kinds: any; provider?: a
 function Routing({ s }: { s: any }) {
   const providers = useQuery({ queryKey: ['providers'], queryFn: () => api.get('/providers') })
   const [v, setV] = useState<any>(s.routing)
+  const [pricesText, setPricesText] = useState(JSON.stringify(s.routing.model_prices ?? {}, null, 2))
   const qc = useQueryClient()
   const toast = useToast()
   const save = useMutation({ mutationFn: () => api.put('/settings/routing', v), onSuccess: () => { toast('Routing saved'); qc.invalidateQueries({ queryKey: ['settings'] }) } })
@@ -158,12 +159,21 @@ function Routing({ s }: { s: any }) {
   return (
     <Card>
       <SectionTitle action={<Button size="sm" variant="primary" loading={save.isPending} onClick={() => save.mutate()}>Save</Button>}>Model routing</SectionTitle>
-      <p className="-mt-1 mb-4 text-[12.5px] text-muted">Agents with their own model always use it. Otherwise NEXUS picks the fast or complex model of the routing provider by request size and intent (analyse, plan, compare, research, report).</p>
+      <p className="-mt-1 mb-4 text-[12.5px] text-muted">Requests are classified as easy, standard or hard with a visible reason and heuristic confidence. Low-confidence requests stay on the standard lane. An agent-specific model still takes precedence; empty standard and hard lanes use the provider default.</p>
       <div className="grid gap-4 md:grid-cols-2">
         <Field label="Routing provider"><Select value={v.default_provider_id ?? ''} onChange={e => setV({ ...v, default_provider_id: e.target.value ? +e.target.value : null })}><option value="">Default provider</option>{providers.data?.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select></Field>
-        <Field label="Complexity threshold (characters)"><Input type="number" value={v.complex_threshold_chars} onChange={e => setV({ ...v, complex_threshold_chars: +e.target.value })} /></Field>
-        <Field label="Fast model" hint="Empty = provider default"><Input list="route-models" value={v.fast_model ?? ''} onChange={e => setV({ ...v, fast_model: e.target.value || null })} /></Field>
-        <Field label="Complex model" hint="Empty = provider default"><Input list="route-models" value={v.complex_model ?? ''} onChange={e => setV({ ...v, complex_model: e.target.value || null })} /></Field>
+        <Field label="Hard threshold (characters)" hint="Long requests are routed to the hard lane; 0 disables this signal"><Input type="number" min="0" value={v.complex_threshold_chars} onChange={e => setV({ ...v, complex_threshold_chars: +e.target.value })} /></Field>
+        <Field label="Easy model" hint="Empty uses legacy fast model, then provider default"><Input list="route-models" value={v.easy_model ?? ''} onChange={e => setV({ ...v, easy_model: e.target.value || null })} /></Field>
+        <Field label="Standard model" hint="Empty = provider default"><Input list="route-models" value={v.standard_model ?? ''} onChange={e => setV({ ...v, standard_model: e.target.value || null })} /></Field>
+        <Field label="Hard model" hint="Empty = provider default"><Input list="route-models" value={v.complex_model ?? ''} onChange={e => setV({ ...v, complex_model: e.target.value || null })} /></Field>
+        <Field label="Legacy fast fallback" hint="Kept for existing easy-lane settings"><Input list="route-models" value={v.fast_model ?? ''} onChange={e => setV({ ...v, fast_model: e.target.value || null })} /></Field>
+        <Field label="Maximum output tokens per model call" hint="Also bounds worst-case budget estimates"><Input type="number" min="1" max="200000" value={v.max_output_tokens ?? 4096} onChange={e => setV({ ...v, max_output_tokens: +e.target.value })} /></Field>
+        <Field label="Per-run budget (USD)" hint="Leave blank to disable"><Input type="number" min="0" step="0.01" value={v.per_run_budget_usd ?? ''} onChange={e => setV({ ...v, per_run_budget_usd: e.target.value === '' ? null : +e.target.value })} /></Field>
+        <Field label="Per-task budget (USD)" hint="Leave blank to disable"><Input type="number" min="0" step="0.01" value={v.per_task_budget_usd ?? ''} onChange={e => setV({ ...v, per_task_budget_usd: e.target.value === '' ? null : +e.target.value })} /></Field>
+        <Field label="Per-agent daily budget (USD)" hint="Leave blank to disable"><Input type="number" min="0" step="0.01" value={v.per_agent_daily_budget_usd ?? ''} onChange={e => setV({ ...v, per_agent_daily_budget_usd: e.target.value === '' ? null : +e.target.value })} /></Field>
+        <Field label="Global daily budget (USD)" hint="Leave blank to disable"><Input type="number" min="0" step="0.01" value={v.global_daily_budget_usd ?? ''} onChange={e => setV({ ...v, global_daily_budget_usd: e.target.value === '' ? null : +e.target.value })} /></Field>
+        <Field label="Global monthly budget (USD)" hint="Leave blank to disable"><Input type="number" min="0" step="0.01" value={v.global_monthly_budget_usd ?? ''} onChange={e => setV({ ...v, global_monthly_budget_usd: e.target.value === '' ? null : +e.target.value })} /></Field>
+        <Field label="Model prices (JSON)" hint={'Per million tokens, keyed as "providerId:model" with input_usd_per_million and output_usd_per_million'}><textarea className="min-h-24 w-full rounded border border-line bg-panel px-3 py-2 font-mono text-xs text-ink" value={pricesText} onChange={e => { setPricesText(e.target.value); try { setV({ ...v, model_prices: JSON.parse(e.target.value) }) } catch { /* keep the prior valid value until JSON is complete */ } }} /></Field>
         <datalist id="route-models">{(def?.models ?? []).map((m: string) => <option key={m} value={m} />)}</datalist>
       </div>
     </Card>
@@ -343,11 +353,37 @@ function DataPanel() {
 
 function SystemPanel() {
   const q = useQuery({ queryKey: ['diagnostics'], queryFn: () => api.get('/system/diagnostics') })
+  const status = useQuery({ queryKey: ['system-status'], queryFn: () => api.get('/system/status') })
+  const qc = useQueryClient()
+  const toast = useToast()
+  const [confirmStop, setConfirmStop] = useState(false)
+  const stop = useMutation({ mutationFn: () => api.post('/system/emergency-stop', {}), onSuccess: (r: any) => {
+    toast(`Emergency stop active · ${r.cancelled_runs} run(s) cancelled`, 'error')
+    qc.invalidateQueries({ queryKey: ['system-status'] }); qc.invalidateQueries({ queryKey: ['diagnostics'] })
+  }, onError: (e: Error) => toast(e.message, 'error') })
+  const resume = useMutation({ mutationFn: () => api.post('/system/resume-execution', {}), onSuccess: () => {
+    toast('Agent execution resumed'); qc.invalidateQueries({ queryKey: ['system-status'] }); qc.invalidateQueries({ queryKey: ['diagnostics'] })
+  }, onError: (e: Error) => toast(e.message, 'error') })
   if (q.isLoading) return <Loading label="Running checks" />
   if (q.isError) return <ErrorState error={q.error} retry={() => q.refetch()} />
   const { checks, summary } = q.data
+  const stopped = !!status.data?.emergency_stop
   const DOT: Record<string, string> = { ok: 'bg-ok', warn: 'bg-amber', error: 'bg-bad' }
   return (
+    <>
+    <Card className={stopped ? 'border-bad/50' : undefined}>
+      <SectionTitle action={stopped
+        ? <Button size="sm" loading={resume.isPending} onClick={() => resume.mutate()}>Resume agent execution</Button>
+        : <Button size="sm" variant="danger" loading={stop.isPending} onClick={() => setConfirmStop(true)}>Emergency stop</Button>}>
+        {stopped ? 'Agent execution stopped' : 'Agent execution controls'}</SectionTitle>
+      <p className="text-[13px] text-muted">{stopped
+        ? 'New runs are blocked. Queued and active runs were cancelled. Resume when it is safe to continue.'
+        : 'Stop blocks new agent runs and cancels queued or active runs. A provider request already in flight may still return, but its result will be discarded.'}</p>
+      {status.isError && <p className="mt-2 text-[12px] text-bad">Could not read the current stop state.</p>}
+    </Card>
+    <Confirm open={confirmStop} onClose={() => setConfirmStop(false)} onConfirm={() => { setConfirmStop(false); stop.mutate() }} loading={stop.isPending} title="Stop all agent execution?" confirmLabel="Emergency stop">
+      New agent runs will be blocked and queued or active runs will be cancelled.
+    </Confirm>
     <Card>
       <SectionTitle action={<Button size="sm" loading={q.isFetching} onClick={() => q.refetch()}>Run checks again</Button>}>
         System health · {summary.ok} ok{summary.warn ? ` · ${summary.warn} warning` : ''}{summary.error ? ` · ${summary.error} failing` : ''}</SectionTitle>
@@ -362,5 +398,6 @@ function SystemPanel() {
       </ul>
       <p className="mt-3 text-[12px] text-muted">Checked {datetime(checks[0]?.checked_at)}. Every status comes from a live check or a stored result with its time. Nothing is assumed healthy.</p>
     </Card>
+    </>
   )
 }

@@ -179,7 +179,7 @@ def test_stop_during_model_call_wins(db, fake_llm, monkeypatch):
     db.add(run)
     db.commit()
 
-    def stop_then_answer(*_args):  # the user presses Stop while the model is thinking
+    def stop_then_answer(*_args, **_kwargs):  # the user presses Stop while the model is thinking
         db.query(AgentRun).filter(AgentRun.id == run.id).update({"status": "cancelled"})
         return {"text": "late answer", "tool_calls": [], "raw": None, "raw_kind": None, "usage": {"in": 1, "out": 1}}
     from nexus.services import providers

@@ -8,7 +8,7 @@ from .. import events
 from ..db import get_db
 from ..models import (ActivityEvent, Agent, AgentRun, Approval, Conversation, Decision, Document, GraphEdge, GraphNode,
                       Integration, McpServer, Memory, Notification, Project, Provider, Task, Workflow)
-from ..services import embeddings, graphify, settings_svc
+from ..services import agents as agent_svc, embeddings, graphify, settings_svc
 from .common import page, router, row
 from .projects import progress
 
@@ -74,6 +74,8 @@ def get_settings(db: Session = Depends(get_db)):
 
 @settings_r.put("/{key}")
 def put_setting(key: str, value: dict, db: Session = Depends(get_db)):
+    if key == "agents" and "execution_stopped" in value:
+        raise HTTPException(400, "Use the emergency stop and resume controls to change execution state")
     try:
         out = settings_svc.put(db, key, value)
     except KeyError:
@@ -92,9 +94,10 @@ def status(db: Session = Depends(get_db)):
         pgv = db.scalar(text("SELECT extversion FROM pg_extension WHERE extname='vector'"))
         db_ok = {"ok": True, "pgvector": pgv}
     except Exception as e:
-        db_ok = {"ok": False, "error": str(e)[:200]}
+        return {"database": {"ok": False, "error": str(e)[:200]}, "agent_workers": {"supervisor": {"state": "unavailable"}}}
     cnt = lambda m, *w: db.scalar(select(func.count(m.id)).where(*w))  # noqa: E731
-    return {"database": db_ok, "embeddings": embeddings.status(),
+    return {"database": db_ok, "emergency_stop": settings_svc.get(db, "agents").get("execution_stopped", False),
+            "embeddings": embeddings.status(),
             "providers": [{"id": p.id, "name": p.name, "kind": p.kind, "status": p.status, "is_default": p.is_default,
                            "default_model": p.default_model, "local": p.is_local, "error": p.last_error}
                           for p in db.scalars(select(Provider))],
@@ -102,7 +105,22 @@ def status(db: Session = Depends(get_db)):
             "mcp": {"total": cnt(McpServer), "connected": cnt(McpServer, McpServer.status == "connected")},
             "graph": {"nodes": cnt(GraphNode), "edges": cnt(GraphEdge)},
             "graphify": graphify.status(),
-            "runs_active": cnt(AgentRun, AgentRun.status.in_(["queued", "running"]))}
+            "runs_active": cnt(AgentRun, AgentRun.status.in_(agent_svc.ACTIVE_STATUSES)),
+            "agent_workers": agent_svc.worker_health(db)}
+
+
+@system_r.post("/emergency-stop")
+def emergency_stop(db: Session = Depends(get_db)):
+    """Stop new dispatches and cancel queued/running agent runs; provider calls already in flight may return."""
+    return {"stopped": True, "cancelled_runs": agent_svc.emergency_stop(db)}
+
+
+@system_r.post("/resume-execution")
+def resume_execution(db: Session = Depends(get_db)):
+    cfg = settings_svc.put(db, "agents", {"execution_stopped": False})
+    events.log(db, "system.execution_resumed", "Agent execution resumed by user", actor="user")
+    db.commit()
+    return {"stopped": cfg["execution_stopped"]}
 
 
 @system_r.get("/dashboard")
@@ -244,12 +262,16 @@ def diagnostics(db: Session = Depends(get_db)):
             "Test the connection", "/settings?tab=providers")
     for i in db.scalars(select(Integration).where(Integration.status == "error")):
         add(f"integration:{i.id}", f"Integration · {i.name}", "error", (i.last_error or "")[:200], "Reconnect", "/connections")
-    stuck = db.scalar(select(func.count(AgentRun.id)).where(AgentRun.status == "running", AgentRun.started_at < now - timedelta(minutes=15)))
-    failed = db.scalar(select(func.count(AgentRun.id)).where(AgentRun.status == "failed", AgentRun.created_at >= now - timedelta(days=1)))
-    total = db.scalar(select(func.count(AgentRun.id)).where(AgentRun.created_at >= now - timedelta(days=1)))
-    add("agents", "Agent execution", "error" if stuck else "warn" if failed else "ok",
-        f"{total} run(s) in 24h, {failed} failed" + (f", {stuck} running for over 15 minutes" if stuck else ""),
-        "Open failed runs" if failed or stuck else None, "/agents" if failed or stuck else None)
+    workers = agent_svc.worker_health(db)
+    failed = db.scalar(select(func.count(AgentRun.id)).where(AgentRun.status == "failed", AgentRun.finished_at >= now - timedelta(days=1)))
+    supervisor = workers["supervisor"]["state"]
+    issues = workers["recoverable"] or supervisor != "ok"
+    recent_failures = failed or workers["timed_out_24h"]
+    add("agents", "Agent execution", "error" if issues else "warn" if recent_failures else "ok",
+        f"{workers['queued']} queued, {workers['live_leases']}/{workers['running']} running with live leases, "
+        f"{workers['recoverable']} awaiting recovery, {failed} failed and {workers['timed_out_24h']} timed out in 24h. "
+        f"Recovery supervisor {supervisor}.",
+        "Review agent runs" if issues or recent_failures else None, "/agents" if issues or recent_failures else None)
     wf_failed = db.scalar(select(func.count(WorkflowRun.id)).where(WorkflowRun.status == "failed", WorkflowRun.started_at >= now - timedelta(days=1)))
     hb = wf_svc.HEARTBEAT
     age = (now - datetime.fromisoformat(hb["at"])).total_seconds() if hb["at"] else None

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Activity, Bell, Bot, BookMarked, Brain, CheckSquare, FileText, FolderKanban, Gavel, Home, LogOut, Menu, Network,
-  Plug, Plus, Search, Settings, Sparkles, Workflow, X } from 'lucide-react'
+  Plug, Plus, Search, Settings, Sparkles, Workflow, Gauge, X } from 'lucide-react'
 import { api } from '../lib/api'
 import { useRealtime } from '../lib/realtime'
 import { ago, hrefFor } from '../lib/format'
@@ -11,16 +11,17 @@ import { cx, IconButton } from './ui'
 // Everyday work first; AI internals and system pages last (progressive disclosure).
 const NAV: { group: string; items: { to: string; label: string; icon: typeof Home }[] }[] = [
   { group: 'Workspace', items: [
-    { to: '/', label: 'Home', icon: Home }, { to: '/intelligence', label: 'Intelligence', icon: Sparkles },
+    { to: '/', label: 'Command Centre', icon: Home }, { to: '/intelligence', label: 'Intelligence', icon: Sparkles },
     { to: '/projects', label: 'Projects', icon: FolderKanban }, { to: '/tasks', label: 'Tasks', icon: CheckSquare },
   ] },
   { group: 'Knowledge', items: [
-    { to: '/memory', label: 'Memory', icon: Brain }, { to: '/documents', label: 'Documents', icon: FileText },
+    { to: '/memory', label: 'Memory Centre', icon: Brain }, { to: '/documents', label: 'Documents', icon: FileText },
     { to: '/decisions', label: 'Decisions', icon: Gavel }, { to: '/graph', label: 'Knowledge graph', icon: Network },
   ] },
-  { group: 'AI', items: [{ to: '/agents', label: 'Agents', icon: Bot }, { to: '/workflows', label: 'Automations', icon: Workflow }] },
+  { group: 'AI', items: [{ to: '/agents', label: 'Agent HQ', icon: Bot }, { to: '/agent-network', label: 'Agent Network', icon: Network }, { to: '/workflows', label: 'Automations', icon: Workflow }] },
   { group: 'System', items: [
-    { to: '/activity', label: 'Activity', icon: Activity }, { to: '/connections', label: 'Connections', icon: Plug },
+    { to: '/operations', label: 'Live Operations', icon: Activity }, { to: '/system-intelligence', label: 'System Intelligence', icon: Gauge },
+    { to: '/activity', label: 'Audit trail', icon: BookMarked }, { to: '/connections', label: 'Connections', icon: Plug },
     { to: '/settings', label: 'Settings', icon: Settings },
   ] },
 ]
@@ -38,9 +39,21 @@ export default function Shell({ children, user, onLogout }: { children: ReactNod
   const live = useRealtime()
   const [palette, setPalette] = useState(false)
   const [mobileNav, setMobileNav] = useState(false)
+  const drawer = useRef<HTMLDialogElement>(null)
   const loc = useLocation()
   const inChat = /^\/intelligence\/\d+/.test(loc.pathname)  // a conversation uses the full height, like a messaging app
   useEffect(() => setMobileNav(false), [loc.pathname])
+  useEffect(() => {
+    const dialog = drawer.current
+    if (mobileNav && !dialog?.open) dialog?.showModal()
+    if (!mobileNav && dialog?.open) dialog.close()
+  }, [mobileNav])
+  useEffect(() => {
+    const desktop = window.matchMedia('(min-width: 1024px)')
+    const close = () => { if (desktop.matches) setMobileNav(false) }
+    desktop.addEventListener('change', close)
+    return () => desktop.removeEventListener('change', close)
+  }, [])
   useEffect(() => {
     const h = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette(p => !p) } }
     window.addEventListener('keydown', h)
@@ -48,14 +61,14 @@ export default function Shell({ children, user, onLogout }: { children: ReactNod
   }, [])
   const status = useQuery({ queryKey: ['dashboard', 'status'], queryFn: () => api.get('/system/status'), refetchInterval: 30000 })
   const s = status.data
-  const healthy = !!s && s.database.ok && s.embeddings.ok !== false && s.providers.some((p: any) => p.status === 'connected')
+  const healthy = !!s && s.database.ok && s.embeddings.ok === true && s.providers.some((p: any) => p.status === 'connected')
 
   const sidebar = (
-    <nav className="relative flex min-h-full flex-col overflow-hidden">
+    <nav aria-label="Workspace navigation" className="relative flex min-h-full flex-col overflow-hidden">
       <Link to="/" className="flex items-center gap-3 px-6 pb-7 pt-6">
         <Logo />
-        <span><span className="block text-[22px] font-semibold leading-none tracking-[0.04em]">NEXUS</span>
-          <span className="mt-1 block text-[11.5px] text-muted">Intelligence &amp; Memory OS</span></span>
+        <span><span className="block text-[22px] font-semibold leading-none tracking-[0.04em]">J.A.R.V.I.S.</span>
+          <span className="mt-1 block text-[11.5px] text-muted">Powered by NEXUS Intelligence Core</span></span>
       </Link>
       <div className="relative z-10 flex-1 space-y-5 px-3">
         {NAV.map(g => (
@@ -64,7 +77,7 @@ export default function Shell({ children, user, onLogout }: { children: ReactNod
             {g.items.map(it => (
               <NavLink key={it.to} to={it.to} end={it.to === '/'}
                 className={({ isActive }) => cx('group relative mb-0.5 flex items-center gap-3 rounded-lg px-3 py-2 text-[14px] transition-all duration-150',
-                  isActive ? 'bg-gradient-to-r from-[#7c3aed]/45 to-[#7c3aed]/10 font-medium text-white shadow-[inset_0_0_0_1px_rgba(167,139,250,0.35)]'
+                  isActive ? 'bg-gradient-to-r from-[#f59e0b]/20 to-[#f59e0b]/5 font-medium text-[#ffddab] shadow-[inset_0_0_0_1px_rgba(245,158,11,0.34)]'
                     : 'text-ink-2 hover:bg-white/[0.04] hover:text-ink')}>
                 {({ isActive }) => <><it.icon className={cx('size-[17px]', isActive ? 'text-white' : 'text-muted group-hover:text-ink-2')} strokeWidth={1.7} />{it.label}</>}
               </NavLink>
@@ -77,9 +90,9 @@ export default function Shell({ children, user, onLogout }: { children: ReactNod
         <Link to="/settings?tab=system" className="block rounded-xl border border-line bg-surface/80 px-4 py-3 backdrop-blur transition-colors hover:border-line-strong">
           <div className="flex items-center gap-2.5 text-[14px] font-medium">
             <span className={cx('size-2.5 rounded-full', !s ? 'bg-muted' : healthy ? 'bg-ok shadow-[0_0_10px_#34d399]' : 'bg-amber shadow-[0_0_10px_#f5a524]')} />
-            NEXUS {live ? 'Online' : 'Reconnecting'}
+            Updates {live ? 'connected' : 'reconnecting'}
           </div>
-          <div className="mt-0.5 pl-5 text-[12px] text-muted">{!s ? 'Checking systems…' : healthy ? 'All systems operational' : 'Some systems need attention'}</div>
+          <div className="mt-0.5 pl-5 text-[12px] text-muted">{status.isError ? 'Health check unavailable' : !s ? 'Checking systems…' : healthy ? 'Core checks passed' : 'Check system status'}</div>
         </Link>
         <UserMenu user={user} onLogout={onLogout} />
       </div>
@@ -88,18 +101,24 @@ export default function Shell({ children, user, onLogout }: { children: ReactNod
 
   return (
     <div className="flex min-h-screen">
+      <a href="#main-content" className="sr-only z-50 rounded-md bg-raised p-3 focus:not-sr-only focus:fixed focus:left-3 focus:top-3">Skip to main content</a>
       {/* The whole sidebar scrolls on short windows, so the footer never covers menu items. */}
       <aside className="sticky top-0 hidden h-screen w-[256px] shrink-0 overflow-y-auto border-r border-line bg-[#08080f]/90 lg:block">{sidebar}</aside>
-      {mobileNav && (
-        <div className="fixed inset-0 z-40 bg-black/60 lg:hidden" onClick={() => setMobileNav(false)}>
-          <aside className="h-full w-[min(280px,85vw)] overflow-y-auto border-r border-line bg-[#08080f] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] animate-rise" onClick={e => e.stopPropagation()}>{sidebar}</aside>
-        </div>
-      )}
+      <dialog ref={drawer} aria-label="Workspace menu" onCancel={() => setMobileNav(false)}
+        onClick={e => { if (e.target === e.currentTarget) setMobileNav(false) }}
+        className="fixed inset-0 m-0 h-[100dvh] max-h-none w-[min(320px,90vw)] max-w-none overflow-y-auto border-r border-line bg-[#08080f] text-ink backdrop:bg-black/60 lg:hidden">
+        {mobileNav && <>
+          <div className="flex justify-end px-3 pt-[max(0.5rem,env(safe-area-inset-top))]">
+            <IconButton label="Close menu" onClick={() => setMobileNav(false)}><X className="size-5" /></IconButton>
+          </div>
+          {sidebar}
+        </>}
+      </dialog>
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-30 flex min-h-16 items-center gap-3 px-4 pt-[env(safe-area-inset-top)] backdrop-blur-md md:px-8">
           <button onClick={() => setPalette(true)}
             className="mx-auto flex h-10 w-full min-w-0 max-w-[640px] items-center gap-3 rounded-xl border border-line bg-surface/80 px-4 text-[13.5px] text-muted transition-colors hover:border-line-strong">
-            <Search className="size-4 shrink-0" /><span className="min-w-0 flex-1 truncate text-left">Search memories, projects, documents, or ask NEXUS…</span>
+            <Search className="size-4 shrink-0" /><span className="min-w-0 flex-1 truncate text-left">Search memories, projects, documents, or ask J.A.R.V.I.S.…</span>
             <kbd className="hidden rounded-md border border-line bg-raised px-1.5 py-0.5 text-[11px] text-ink-2 sm:inline">⌘ K</kbd>
           </button>
           <div className="flex items-center gap-2">
@@ -108,7 +127,7 @@ export default function Shell({ children, user, onLogout }: { children: ReactNod
           </div>
         </header>
         <Offline live={live} />
-        <main className={cx('mx-auto w-full max-w-[1480px] flex-1 px-4 pt-4 md:px-8 lg:pb-10', inChat ? 'pb-10' : 'pb-[calc(5.5rem+env(safe-area-inset-bottom))]')}>{children}</main>
+        <main id="main-content" tabIndex={-1} className={cx('mx-auto w-full max-w-[1480px] flex-1 px-4 pt-4 md:px-6 lg:pb-10', inChat ? 'pb-10' : 'pb-[calc(5.5rem+env(safe-area-inset-bottom))]')}>{children}</main>
       </div>
       {!inChat && <TabBar onMore={() => setMobileNav(true)} />}
       {palette && <Palette onClose={() => setPalette(false)} />}
@@ -185,7 +204,7 @@ export function NewMenu() {
     return () => document.removeEventListener('mousedown', h)
   }, [])
   const items: [string, string, typeof Home][] = [
-    ['Ask NEXUS', '/intelligence', Sparkles], ['Remember something', '/memory?new=1', Brain], ['New task', '/tasks?new=1', CheckSquare],
+    ['Ask JARVIS', '/intelligence', Sparkles], ['Remember something', '/memory?new=1', Brain], ['New task', '/tasks?new=1', CheckSquare],
     ['Record decision', '/decisions?new=1', Gavel], ['Upload document', '/documents?new=1', FileText], ['New project', '/projects?new=1', FolderKanban],
     ['New automation', '/workflows?new=1', Workflow],
   ]
@@ -267,7 +286,7 @@ function Palette({ onClose }: { onClose: () => void }) {
   const ents = useQuery({ queryKey: ['graph', 'search', q], queryFn: () => api.get('/graph/search', { q, limit: 5 }), enabled: q.trim().length > 1 })
   const pages = NAV.flatMap(g => g.items).filter(i => i.label.toLowerCase().includes(q.toLowerCase()))
   const results: { label: string; sub: string; to: string; icon: typeof Home }[] = [
-    ...(q.trim() ? [{ label: `Ask NEXUS: “${q}”`, sub: 'Agents answer from your memory', to: `/intelligence?ask=${encodeURIComponent(q)}`, icon: Sparkles },
+    ...(q.trim() ? [{ label: `Ask JARVIS: “${q}”`, sub: 'Agents answer from your memory', to: `/intelligence?ask=${encodeURIComponent(q)}`, icon: Sparkles },
       { label: `Search everything for “${q}”`, sub: 'Semantic + full-text', to: `/search?q=${encodeURIComponent(q)}`, icon: Search }] : []),
     ...(s.data ?? []).map((r: any) => ({ label: r.title, sub: r.ref_type, to: hrefFor(r.ref_type, r.ref_id) ?? '/', icon: BookMarked })),
     ...(ents.data ?? []).filter((n: any) => !n.ref_type).map((n: any) => ({ label: n.label, sub: `graph · ${n.kind}`, to: `/graph?focus=${n.id}`, icon: Network })),

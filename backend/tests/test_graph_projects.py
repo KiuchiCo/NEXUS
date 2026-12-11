@@ -15,7 +15,11 @@ def test_project_task_decision_graph(client):
     assert any(ids[e["source"]]["ref_id"] == t2["id"] and ids[e["target"]]["ref_id"] == t1["id"] for e in dep)
 
     # completing a task updates progress and writes an episodic memory
-    client.patch(f"/api/tasks/{t1['id']}", json={"status": "done"})
+    assert client.patch(f"/api/tasks/{t1['id']}", json={"status": "done"}).status_code == 400
+    verified = client.post(f"/api/tasks/{t1['id']}/verify", json={
+        "outcome": "passed", "evidence": "Schema design matches the reviewed scope and project acceptance criteria.",
+    })
+    assert verified.status_code == 200 and verified.json()["task_status"] == "done"
     assert client.get(f"/api/projects/{p['id']}").json()["stats"]["progress"] == 50
     assert client.get("/api/memory", params={"layer": "episodic", "q": "Design schema"}).json()["total"] >= 1
 
@@ -25,6 +29,13 @@ def test_task_validation(client):
     assert client.patch(f"/api/tasks/{t['id']}", json={"depends_on": [t["id"]]}).status_code == 400
     assert client.post("/api/tasks", json={"title": "x", "priority": "urgent"}).status_code == 422
     assert client.post(f"/api/tasks/{t['id']}/approve").status_code == 400  # not proposed
+    assert client.patch(f"/api/tasks/{t['id']}", json={"status": "done"}).status_code == 400
+    assert client.post(f"/api/tasks/{t['id']}/verify", json={
+        "outcome": "passed", "evidence": "Acceptance criteria reviewed and confirmed against the delivered result.",
+    }).json()["task_status"] == "done"
+    # A verification is consumed once, and changed completion criteria require reopening first.
+    assert client.patch(f"/api/tasks/{t['id']}", json={"status": "in_progress"}).status_code == 200
+    assert client.patch(f"/api/tasks/{t['id']}", json={"status": "done"}).status_code == 400
 
 
 def test_graph_entities_edges_path_and_navigation(client):

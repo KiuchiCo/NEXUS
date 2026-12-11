@@ -17,6 +17,7 @@ import GraphPage from './pages/Graph'
 import Agents, { AgentDetail } from './pages/Agents'
 import Workflows from './pages/Workflows'
 import Activity from './pages/Activity'
+import { AgentNetwork, LiveOperations, SystemIntelligence } from './pages/Operations'
 import Connections from './pages/Connections'
 import Settings from './pages/Settings'
 
@@ -31,7 +32,7 @@ export default function App() {
   const me = useQuery({ queryKey: ['me', token], queryFn: () => api.get('/auth/me'), enabled: !!token })
 
   if (!token) return <Login onAuthed={t => { auth.set(t); setToken(t) }} />
-  if (me.isLoading) return <Loading label="Opening NEXUS" className="justify-center pt-[30vh]" />
+  if (me.isLoading) return <Loading label="Opening J.A.R.V.I.S." className="justify-center pt-[30vh]" />
   if (me.isError) return <Login onAuthed={t => { auth.set(t); setToken(t) }} />
 
   return (
@@ -51,6 +52,9 @@ export default function App() {
         <Route path="/agents" element={<Agents />} />
         <Route path="/agents/:id" element={<AgentDetail />} />
         <Route path="/workflows" element={<Workflows />} />
+        <Route path="/agent-network" element={<AgentNetwork />} />
+        <Route path="/operations" element={<LiveOperations />} />
+        <Route path="/system-intelligence" element={<SystemIntelligence />} />
         <Route path="/activity" element={<Activity />} />
         <Route path="/connections" element={<Connections />} />
         <Route path="/settings" element={<Settings />} />

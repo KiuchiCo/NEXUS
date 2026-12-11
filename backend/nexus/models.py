@@ -67,14 +67,18 @@ class Agent(Base):
     instructions: Mapped[str] = mapped_column(Text, default="")
     system_prompt: Mapped[str] = mapped_column(Text, default="")
     style: Mapped[str] = mapped_column(String(300), default="")
+    reporting_format: Mapped[str] = mapped_column(String(30), default="structured", server_default="structured")
     provider_id: Mapped[int | None] = mapped_column(ForeignKey("providers.id", ondelete="SET NULL"))
     model: Mapped[str | None] = mapped_column(String(120))
     tools: Mapped[list] = mapped_column(J, default=list)
     permissions: Mapped[list] = mapped_column(J, default=list)
-    project_ids: Mapped[list] = mapped_column(J, default=list)  # empty = all projects
-    memory_layers: Mapped[list] = mapped_column(J, default=list)  # empty = all layers
+    project_ids: Mapped[list] = mapped_column(J, default=list)  # empty = all only for system agents; none for custom agents
+    memory_layers: Mapped[list] = mapped_column(J, default=list)  # empty = all only for system agents; none for custom agents
     max_steps: Mapped[int] = mapped_column(Integer, default=6)
     status: Mapped[str] = mapped_column(String(20), default="active")  # active|paused
+    lifecycle_state: Mapped[str] = mapped_column(String(20), default="active", server_default="active")
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    lifecycle_approved_version: Mapped[int | None] = mapped_column(Integer)
     is_system: Mapped[bool] = mapped_column(Boolean, default=False)
     config: Mapped[dict] = mapped_column(J, default=dict)
     created_at: Mapped[datetime] = created()
@@ -86,12 +90,19 @@ class AgentRun(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     agent_id: Mapped[int] = mapped_column(ForeignKey("agents.id", ondelete="CASCADE"), index=True)
     parent_run_id: Mapped[int | None] = mapped_column(ForeignKey("agent_runs.id", ondelete="SET NULL"))
+    retry_of_run_id: Mapped[int | None] = mapped_column(ForeignKey("agent_runs.id", ondelete="SET NULL"), index=True)
+    retry_evidence: Mapped[str | None] = mapped_column(Text)
+    execution_mode: Mapped[str] = mapped_column(String(20), default="production", server_default="production")
     conversation_id: Mapped[int | None] = mapped_column(ForeignKey("conversations.id", ondelete="SET NULL"))
     task_id: Mapped[int | None] = mapped_column(ForeignKey("tasks.id", ondelete="SET NULL"))
     project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id", ondelete="SET NULL"))
     input: Mapped[str] = mapped_column(Text)
     output: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(30), default="queued", index=True)
+    lease_owner: Mapped[str | None] = mapped_column(String(80), index=True)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    timeout_seconds: Mapped[int] = mapped_column(Integer, default=900, server_default="900")
     depth: Mapped[int] = mapped_column(Integer, default=0)
     steps: Mapped[list] = mapped_column(J, default=list)
     context: Mapped[dict] = mapped_column(J, default=dict)
@@ -100,9 +111,39 @@ class AgentRun(Base):
     model: Mapped[str | None] = mapped_column(String(120))
     tokens_in: Mapped[int] = mapped_column(Integer, default=0)
     tokens_out: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = created()
+
+
+class ModelAttempt(Base):
+    """One durable provider call made while executing an agent run.
+
+    Completion is not verification: attempts begin as `unverified` and only a separate,
+    evidence-bearing verifier may later change that state.
+    """
+    __tablename__ = "model_attempts"
+    __table_args__ = (UniqueConstraint("run_id", "call_index", name="uq_model_attempt_run_call"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("agent_runs.id", ondelete="CASCADE"), index=True)
+    call_index: Mapped[int] = mapped_column(Integer)
+    provider_id: Mapped[int | None] = mapped_column(ForeignKey("providers.id", ondelete="SET NULL"))
+    provider_name: Mapped[str] = mapped_column(String(100))
+    model: Mapped[str] = mapped_column(String(120))
+    lane: Mapped[str | None] = mapped_column(String(20))
+    route_reason: Mapped[str | None] = mapped_column(Text)
+    config_fingerprint: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(30), default="started", index=True)
+    failure_category: Mapped[str | None] = mapped_column(String(40))
+    failure_reason: Mapped[str | None] = mapped_column(Text)
+    verification_status: Mapped[str] = mapped_column(String(30), default="unverified", index=True)
+    verification_evidence: Mapped[str | None] = mapped_column(Text)
+    tokens_in: Mapped[int] = mapped_column(Integer, default=0)
+    tokens_out: Mapped[int] = mapped_column(Integer, default=0)
+    estimated_cost_usd: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Project(Base):
@@ -142,6 +183,20 @@ class Task(Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = created()
     updated_at: Mapped[datetime] = updated()
+
+
+class TaskVerification(Base):
+    """Human or system evidence that a task's current acceptance criteria were checked."""
+    __tablename__ = "task_verifications"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id", ondelete="CASCADE"), index=True)
+    run_id: Mapped[int | None] = mapped_column(ForeignKey("agent_runs.id", ondelete="SET NULL"), index=True)
+    verifier_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    outcome: Mapped[str] = mapped_column(String(20), index=True)  # passed|failed
+    evidence: Mapped[str] = mapped_column(Text)
+    criteria_snapshot: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = created()
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Decision(Base):

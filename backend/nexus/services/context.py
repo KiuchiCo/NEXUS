@@ -17,7 +17,18 @@ PERMISSIONS = {
 
 
 def _allowed_project(agent: Agent | None, pid: int | None) -> bool:
-    return not agent or not agent.project_ids or pid is None or pid in agent.project_ids
+    if not agent:
+        return True
+    if agent.is_system and not agent.project_ids:
+        return True
+    return pid is None or pid in agent.project_ids
+
+
+def _sensitive_access_allowed(agent: Agent | None, *, external: bool, privacy: dict) -> bool:
+    """Sensitive content requires an explicit per-agent policy and provider-level opt-in."""
+    config = agent.config if agent and isinstance(agent.config, dict) else {}
+    policy = config.get("privacy") if isinstance(config.get("privacy"), dict) else {}
+    return bool(policy.get("sensitive_data")) and (not external or bool(privacy.get("send_sensitive_to_external")))
 
 
 def assemble(db: Session, request: str, *, agent: Agent | None = None, project_id: int | None = None,
@@ -25,7 +36,8 @@ def assemble(db: Session, request: str, *, agent: Agent | None = None, project_i
     cfg = settings_svc.get(db, "retrieval")
     privacy = settings_svc.get(db, "privacy")
     perms = set(agent.permissions) if agent else set(PERMISSIONS)
-    exclude = ["sensitive"] if external and not privacy["send_sensitive_to_external"] else []
+    sensitive_access = _sensitive_access_allowed(agent, external=external, privacy=privacy)
+    exclude = [] if sensitive_access else ["sensitive"]
     types = [t for t, p in [("memory", "memory.read"), ("document", "documents.read"), ("decision", "projects.read"),
                             ("task", "projects.read"), ("project", "projects.read"), ("conversation", "memory.read")]
              if p in perms]
@@ -36,8 +48,10 @@ def assemble(db: Session, request: str, *, agent: Agent | None = None, project_i
         q = select(Memory).where(Memory.status == "active", or_(Memory.type.in_(["preference", "instruction"]), Memory.category == "preferences"),
                                  or_(Memory.expires_at.is_(None), Memory.expires_at > func.now()),
                                  or_(Memory.project_id.is_(None), Memory.project_id == project_id))
-        if exclude:
-            q = q.where(Memory.privacy.not_in(exclude))
+        if agent and not (agent.is_system and not agent.memory_layers):
+            q = q.where(Memory.layer.in_(agent.memory_layers))
+        if not sensitive_access:
+            q = q.where(Memory.privacy != "sensitive")
         prefs = db.scalars(q.order_by(Memory.pinned.desc(), Memory.importance.desc()).limit(6))
         pkg["preferences"] = [{"id": m.id, "title": m.title, "content": m.content} for m in prefs]
 
@@ -46,7 +60,7 @@ def assemble(db: Session, request: str, *, agent: Agent | None = None, project_i
                            prefer_project_id=project_id) if types else []
     doc_ids = [h["ref_id"] for h in hits if h["ref_type"] == "document"]
     docs = {d.id: d for d in db.scalars(select(Document).where(Document.id.in_(doc_ids)))} if doc_ids else {}
-    layers = set(agent.memory_layers) if agent and agent.memory_layers else None
+    layers = set(agent.memory_layers) if agent and (agent.memory_layers or not agent.is_system) else None
     mem_ids = [h["ref_id"] for h in hits if h["ref_type"] == "memory"]
     mem_layer = dict(db.execute(select(Memory.id, Memory.layer).where(Memory.id.in_(mem_ids))).all()) if mem_ids else {}
     pref_ids = {p["id"] for p in pkg["preferences"]}
@@ -54,9 +68,14 @@ def assemble(db: Session, request: str, *, agent: Agent | None = None, project_i
         if not _allowed_project(agent, h["project_id"]):
             pkg["withheld"] += 1
             continue
-        if h["ref_type"] == "document" and external and h["ref_id"] in docs and not docs[h["ref_id"]].allow_ai:
-            pkg["withheld"] += 1  # user has not cleared this document for external AI providers
-            continue
+        if h["ref_type"] == "document" and h["ref_id"] in docs:
+            doc = docs[h["ref_id"]]
+            if external and not doc.allow_ai:
+                pkg["withheld"] += 1  # user has not cleared this document for external AI providers
+                continue
+            if doc.privacy == "sensitive" and not sensitive_access:
+                pkg["withheld"] += 1
+                continue
         if h["ref_type"] == "memory" and (h["ref_id"] in pref_ids or (layers and mem_layer.get(h["ref_id"]) not in layers)):
             continue
         pkg["hits"].append(h)

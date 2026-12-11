@@ -3,6 +3,9 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { BookmarkPlus, ChevronDown, Copy, Eye, History, ListChecks, Loader2, MessageSquarePlus, RotateCcw, Send, Sparkles, Square, Trash2, Wrench } from 'lucide-react'
 import { api } from '../lib/api'
+import { availableAgent, hudAccent, isSynth, type RegistryAgent } from '../lib/agentIdentity'
+import { useSummoning } from '../lib/useSummoning'
+import { VoiceStatus } from '../components/Hud'
 import { Elapsed, progressText } from './Home'
 import { ActionCentre, BriefingPanel, PlannerDialog, ResumeDialog, useActionState } from '../components/Intel'
 import { ago, hrefFor, md } from '../lib/format'
@@ -38,7 +41,7 @@ export default function Intelligence() {
   }, [params, nav, qc, setParams, toast])
 
   return (
-    <div className="-mt-4 -mb-10 grid h-[calc(100dvh-4rem-env(safe-area-inset-top))] grid-cols-1 md:grid-cols-[250px_1fr] md:-mx-8">
+    <div className="-mt-4 -mb-10 grid h-[calc(100dvh-4rem-env(safe-area-inset-top))] grid-cols-[minmax(0,1fr)] md:grid-cols-[225px_minmax(0,1fr)] md:-mx-6">
       <aside className="hidden flex-col border-r border-line md:flex">
         <div className="flex items-center justify-between px-4 pb-2 pt-6">
           <h2 className="font-semibold text-[18px]">Sessions</h2>
@@ -69,7 +72,7 @@ export default function Intelligence() {
                 <div className="flex flex-wrap gap-2">
                   <Button onClick={() => setDialog('resume')} icon={<History className="size-4" />}>Resume work</Button>
                   <Button onClick={() => setDialog('plan')} icon={<ListChecks className="size-4" />}>Plan something</Button>
-                  <Button variant="primary" loading={create.isPending} onClick={() => create.mutate()} icon={<MessageSquarePlus className="size-4" />}>Ask NEXUS</Button>
+                  <Button variant="primary" loading={create.isPending} onClick={() => create.mutate()} icon={<MessageSquarePlus className="size-4" />}>Ask J.A.R.V.I.S.</Button>
                 </div>
               </div>
               <section className="mt-6 md:hidden">
@@ -109,22 +112,25 @@ function Conversation({ id }: { id: number }) {
   const toast = useToast()
   const conv = useQuery({ queryKey: ['conversation', id], queryFn: () => api.get(`/ai/conversations/${id}`),
     refetchInterval: q => (q.state.data?.active_runs?.length ? 2000 : false) })
-  const agents = useQuery({ queryKey: ['agents'], queryFn: () => api.get('/agents') })
+  const agents = useQuery({ queryKey: ['agents'], queryFn: () => api.get<RegistryAgent[]>('/agents') })
+  const currentAgent = agents.data?.find(agent => agent.id === conv.data?.agent_id)
+  const currentSlug = currentAgent?.slug ?? 'orchestrator'
+  const summoning = useSummoning(currentSlug)
   const projects = useQuery({ queryKey: ['projects'], queryFn: () => api.get('/projects') })
   const [text, setText] = useState(() => localStorage.getItem(`nexus.draft.${id}`) ?? '')
   useEffect(() => { if (text) localStorage.setItem(`nexus.draft.${id}`, text); else localStorage.removeItem(`nexus.draft.${id}`) }, [id, text])
-  const [agentId, setAgentId] = useState<string>('')
   const [preview, setPreview] = useState(false)
   const bottom = useRef<HTMLDivElement>(null)
 
   const send = useMutation({
-    mutationFn: (content: string) => api.post(`/ai/conversations/${id}/messages`, { content, agent_id: agentId ? +agentId : undefined }),
+    mutationFn: (content: string) => api.post(`/ai/conversations/${id}/messages`, { content, agent_id: conv.data?.agent_id ?? undefined }),
     onSuccess: () => { setText(''); qc.invalidateQueries({ queryKey: ['conversation', id] }); qc.invalidateQueries({ queryKey: ['conversations'] }) },
     onError: (e: Error) => toast(e.message, 'error'),
   })
   const patch = useMutation({
     mutationFn: (body: any) => api.patch(`/ai/conversations/${id}`, body),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['conversation', id] }); qc.invalidateQueries({ queryKey: ['conversations'] }) },
+    onError: (e: Error) => toast(e.message, 'error'),
   })
   const del = useMutation({ mutationFn: () => api.del(`/ai/conversations/${id}`), onSuccess: () => { qc.invalidateQueries({ queryKey: ['conversations'] }); nav('/intelligence') } })
   const extract = useMutation({ mutationFn: () => api.post(`/ai/conversations/${id}/extract`), onSuccess: r => toast(r.memories.length ? `${r.memories.length} memories extracted and queued for review` : 'Nothing durable to remember in this session'), onError: (e: Error) => toast(e.message, 'error') })
@@ -132,15 +138,26 @@ function Conversation({ id }: { id: number }) {
 
   const msgs = conv.data?.messages ?? []
   const active = conv.data?.active_runs ?? []
-  useEffect(() => { bottom.current?.scrollIntoView({ behavior: 'smooth' }) }, [msgs.length, active.length])
+  useEffect(() => { bottom.current?.scrollIntoView?.({ block: 'nearest' }) }, [msgs.length, active.length])
+
+  function sendText() {
+    if (!text.trim() || send.isPending || summoning.busy) return
+    if (!summoning.handle(text)) {
+      summoning.reset()
+      send.mutate(text.trim())
+    }
+  }
 
   if (conv.isLoading) return <Loading />
   if (conv.isError) return <div className="p-8"><EmptyState title="Session not found" action={<Button onClick={() => nav('/intelligence')}>Back</Button>} /></div>
   const c = conv.data
+  const selectedAgentId = c.agent_id && agents.data?.find((a: any) => a.id === c.agent_id)?.slug !== 'orchestrator'
+    ? String(c.agent_id) : ''
 
   return (
-    <>
+    <div className="hud flex min-h-0 flex-1 flex-col" style={hudAccent(currentSlug)}>
       <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3 md:px-6">
+        {currentAgent && <Link to={`/agents/${currentAgent.id}`} className="hud-accent text-xs hover:underline">{currentAgent.name} workspace</Link>}
         <Link to="/intelligence" className="text-[13px] text-accent-ink md:hidden" aria-label="Back to Intelligence">← Back</Link>
         <h1 className="min-w-0 flex-1 truncate font-semibold text-[19px]">{c.title}</h1>
         <Select className="order-last h-8 w-full text-[12.5px] sm:order-none sm:w-48" value={c.project_id ?? ''} onChange={e => patch.mutate({ project_id: e.target.value ? +e.target.value : null })} aria-label="Project context">
@@ -172,32 +189,39 @@ function Conversation({ id }: { id: number }) {
         </div>
       </div>
 
-      <form className="border-t border-line bg-canvas px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 md:px-6 md:py-4" onSubmit={e => { e.preventDefault(); if (text.trim()) send.mutate(text) }}>
+      <form className="border-t border-line bg-canvas px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 md:px-6 md:py-4" onSubmit={e => { e.preventDefault(); sendText() }}>
         <div className="mx-auto max-w-3xl">
           <div className="rounded-lg border border-line bg-surface shadow-[var(--shadow-card)] focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/15">
-            <textarea value={text} onChange={e => setText(e.target.value)} rows={2} placeholder="Ask, research, analyse, or give an agent a task…"
-              onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (text.trim()) send.mutate(text) } }}
+            <textarea value={text} onChange={e => setText(e.target.value)} rows={2} aria-label="Message or summon an agent" placeholder="Send a message or summon an agent…"
+              onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); sendText() } }}
               className="block w-full resize-none bg-transparent px-4 pt-3 text-[14px] outline-none placeholder:text-muted/70" />
             <div className="flex items-center gap-2 px-3 pb-2.5">
-              <Select className="h-8 min-w-0 flex-1 text-[12.5px] sm:w-52 sm:flex-none" value={agentId} onChange={e => setAgentId(e.target.value)} aria-label="Agent">
-                <option value="">NEXUS Orchestrator</option>
-                {agents.data?.filter((a: any) => a.slug !== 'orchestrator' && a.status === 'active').map((a: any) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              <Select className="h-8 min-w-0 flex-1 text-[12.5px] sm:w-52 sm:flex-none" value=""
+                onChange={e => { if (e.target.value) summoning.switchTo(e.target.value) }} disabled={summoning.busy || send.isPending || agents.isError}
+                aria-label="Switch agent workspace">
+                <option value="">Switch workspace…</option>
+                {agents.data?.filter(agent => agent.slug !== currentSlug && availableAgent(agent) && !isSynth(agent)).map(agent =>
+                  <option key={agent.id} value={agent.name}>{agent.name}</option>
+                )}
               </Select>
               <Button type="button" size="sm" variant="ghost" icon={<Eye className="size-3.5" />} disabled={!text.trim()} onClick={() => setPreview(true)} aria-label="Preview context"><span className="hidden sm:inline">Preview context</span></Button>
-              <Button type="submit" size="sm" variant="primary" className="ml-auto" loading={send.isPending} icon={<Send className="size-3.5" />}>Send</Button>
+              <Button type="submit" size="sm" variant="primary" className="ml-auto" loading={send.isPending || summoning.busy} disabled={!text.trim()} icon={<Send className="size-3.5" />}>Send</Button>
             </div>
           </div>
-          <p className="mt-1.5 text-[11.5px] text-muted">Enter to send · Shift+Enter for a new line · Agents only see memory their permissions allow.</p>
+          {summoning.error && <p className="mt-2 text-sm text-amber" role="alert">{summoning.error}</p>}
+          <div className="flex flex-wrap items-start justify-between gap-x-4">
+            <p className="mt-1.5 text-[11.5px] text-muted">Enter to send · Shift+Enter for a new line</p>
+            <VoiceStatus slug={currentSlug} />
+          </div>
         </div>
       </form>
-      {preview && <ContextPreview query={text} agentId={agentId} projectId={c.project_id} onClose={() => setPreview(false)} />}
-    </>
+      {preview && <ContextPreview query={text} agentId={selectedAgentId} projectId={c.project_id} onClose={() => setPreview(false)} />}
+    </div>
   )
 }
 
 function MessageView({ m, convId, agents }: { m: any; convId: number; agents: any[] }) {
   const toast = useToast()
-  const qc = useQueryClient()
   const [open, setOpen] = useState(false)
   const [remember, setRemember] = useState(false)
   if (m.role === 'user') {
@@ -220,8 +244,7 @@ function MessageView({ m, convId, agents }: { m: any; convId: number; agents: an
         </Button>}
         <Button size="sm" variant="ghost" icon={<BookmarkPlus className="size-3.5" />} onClick={() => setRemember(true)}>Remember</Button>
         <Button size="sm" variant="ghost" icon={<Copy className="size-3.5" />} onClick={() => navigator.clipboard.writeText(m.content).then(() => toast('Copied'))}>Copy</Button>
-        {r?.status === 'failed' && <Button size="sm" variant="ghost" icon={<RotateCcw className="size-3.5" />}
-          onClick={() => api.post(`/agents/runs/${r.id}/retry`).then(() => { toast('Trying again'); qc.invalidateQueries({ queryKey: ['conversation', convId] }) }, (e: Error) => toast(e.message, 'error'))}>Retry</Button>}
+        {r?.status === 'failed' && <Link to={`/agents/${r.agent_id}?run=${r.id}`} className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[12.5px] text-ink-2 hover:bg-sunken hover:text-ink"><RotateCcw className="size-3.5" />Review and revise retry</Link>}
       </div>
       {open && r && <RunTrace run={r} />}
       {remember && <RememberDialog convId={convId} message={m} onClose={() => setRemember(false)} />}
@@ -233,6 +256,15 @@ function RunTrace({ run }: { run: any }) {
   const ctx = run.context ?? {}
   return (
     <div className="mt-2 space-y-3 rounded-lg border border-line bg-sunken/50 p-4 text-[12.5px]">
+      {ctx.routing && <div>
+        <div className="mb-1.5 font-medium text-ink">Model route</div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Badge tone={ctx.routing.class === 'hard' ? 'red' : ctx.routing.class === 'easy' ? 'green' : 'blue'}>{ctx.routing.class}</Badge>
+          <Badge>{ctx.routing.selected_by}</Badge>
+          <span className="text-muted" title="Heuristic confidence, not a measured probability">{Math.round(ctx.routing.confidence * 100)}% heuristic confidence</span>
+        </div>
+        <p className="mt-1 text-muted">{ctx.routing.reason}</p>
+      </div>}
       <div>
         <div className="mb-1.5 font-medium text-ink">Context used</div>
         {!ctx.hits?.length && !ctx.preferences?.length && <div className="text-muted">No stored knowledge matched.</div>}
@@ -322,10 +354,14 @@ function ContextPreview({ query, agentId, projectId, onClose }: { query: string;
         <div className="space-y-3 text-[13px]">
           <div className="flex flex-wrap gap-2">
             {q.data.route.error ? <Badge tone="red">{q.data.route.error}</Badge> : <>
+              <Badge tone={q.data.route.class === 'hard' ? 'red' : q.data.route.class === 'easy' ? 'green' : 'blue'}>{q.data.route.class}</Badge>
               <Badge tone="blue">{q.data.route.provider}</Badge><Badge>{q.data.route.model}</Badge>
               <Badge tone={q.data.route.local ? 'green' : 'amber'}>{q.data.route.local ? 'local — data stays on this machine' : 'external provider'}</Badge></>}
             {q.data.withheld > 0 && <Badge tone="amber">{q.data.withheld} withheld</Badge>}
           </div>
+          {!q.data.route.error && <p className="text-[12px] text-muted" title="Heuristic confidence, not a measured probability">
+            {q.data.route.reason} · {Math.round(q.data.route.confidence * 100)}% heuristic confidence · selected by {q.data.route.selected_by}
+          </p>}
           <pre className="max-h-[50vh] overflow-auto whitespace-pre-wrap rounded-md bg-sunken p-4 font-mono text-[12px] leading-relaxed text-ink-2">{q.data.rendered}</pre>
         </div>
       )}

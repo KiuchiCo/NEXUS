@@ -7,7 +7,7 @@ from .. import events
 from ..db import get_db
 from ..models import Agent, AgentRun, Conversation, Message
 from ..security import redact
-from ..services import agents, context, memory, providers, records
+from ..services import agents, context, memory, providers, records, settings_svc
 from .common import get_or_404, router, row
 
 r = router("ai", "ai")
@@ -64,7 +64,21 @@ def _run_brief(run: AgentRun | None):
 @r.patch("/conversations/{cid}")
 def update_conversation(cid: int, body: ConvPatch, db: Session = Depends(get_db)):
     c = get_or_404(db, Conversation, cid)
-    for k, v in body.model_dump(exclude_unset=True).items():
+    changes = body.model_dump(exclude_unset=True)
+    if "agent_id" in changes:
+        previous = db.get(Agent, c.agent_id) if c.agent_id else db.scalar(select(Agent).where(Agent.slug == "orchestrator"))
+        target_id = changes["agent_id"]
+        target = db.get(Agent, target_id) if target_id is not None else db.scalar(select(Agent).where(Agent.slug == "orchestrator"))
+        if target_id is not None and not target:
+            raise HTTPException(404, "Agent not found")
+        if target and target.status != "active":
+            raise HTTPException(409, f"Agent '{target.name}' is paused")
+        changes["agent_id"] = target_id if target_id is not None else None
+        if previous and target and previous.id != target.id:
+            events.log(db, "agent.handover", f"Conversation handed over from {previous.name} to {target.name}",
+                       entity_type="conversation", entity_id=cid,
+                       data={"from_agent_id": previous.id, "to_agent_id": target.id})
+    for k, v in changes.items():
         setattr(c, k, v)
     records.sync(db, c)
     db.commit()
@@ -157,7 +171,8 @@ def context_preview(body: Preview, db: Session = Depends(get_db)):
     agent = db.get(Agent, body.agent_id) if body.agent_id else None
     try:
         p, model = providers.route(db, agent, body.query)
-        external, route = providers.is_external(p), {"provider": p.name, "model": model, "local": p.is_local}
+        threshold = settings_svc.get(db, "routing")["complex_threshold_chars"]
+        external, route = providers.is_external(p), providers.route_details(agent, body.query, p, model, threshold=threshold)
     except providers.ProviderError as e:
         external, route = True, {"error": str(e)}
     pkg = context.assemble(db, body.query, agent=agent, project_id=body.project_id, external=external)

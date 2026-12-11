@@ -27,11 +27,16 @@ async def lifespan(app: FastAPI):
         events.subscribers.append(wf_svc.on_event)
     with SessionLocal() as db:
         seed.run(db)
-        agent_svc.recover_stuck(db)
-    task = asyncio.create_task(wf_svc.scheduler_loop()) if settings.scheduler_enabled else None
-    yield
-    if task:
-        task.cancel()
+    recovery_stop = asyncio.Event()
+    recovery = asyncio.create_task(agent_svc.recovery_loop(recovery_stop))
+    scheduler = asyncio.create_task(wf_svc.scheduler_loop()) if settings.scheduler_enabled else None
+    try:
+        yield
+    finally:
+        recovery_stop.set()
+        if scheduler:
+            scheduler.cancel()
+        await recovery
 
 
 app = FastAPI(title="NEXUS API", version="0.1.0", lifespan=lifespan,

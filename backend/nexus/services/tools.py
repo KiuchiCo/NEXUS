@@ -10,9 +10,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import events
-from ..models import Agent, AgentRun, Approval, Decision, Memory, Notification, Project, Task, Tool, ToolExecution
+from ..models import Agent, AgentRun, Approval, Decision, Document, Memory, Notification, Project, Task, Tool, ToolExecution
 from ..security import redact
-from . import graph, indexing, memory, records
+from . import context, graph, indexing, memory, records, settings_svc
 
 
 @dataclass
@@ -140,24 +140,90 @@ def run_tool(ctx: Ctx, tool: Tool, a: dict):
     return globals()[f"_t_{tool.name}"](ctx, a)
 
 
+def _external_run(ctx: Ctx) -> bool:
+    routing = ((ctx.run.context or {}).get("routing") or {}) if ctx.run else {}
+    return not routing.get("local", False)
+
+
+def _require_project_access(ctx: Ctx, project_id: int | None, *, write: bool = False) -> None:
+    if ctx.agent and not (ctx.agent.is_system and not ctx.agent.project_ids):
+        if project_id is None and write:
+            raise ToolDenied("agent must select an assigned project for this write")
+        if project_id is not None and project_id not in ctx.agent.project_ids:
+            raise ToolDenied("agent has no access to this project")
+
+
+def _can_read_ref(ctx: Ctx, ref_type: str, ref_id: int) -> bool:
+    """Apply agent scope before returning record labels or content through search/graph tools."""
+    agent = ctx.agent
+    if not agent:
+        return True
+    external = _external_run(ctx)
+    privacy = settings_svc.get(ctx.db, "privacy")
+    sensitive_access = context._sensitive_access_allowed(agent, external=external, privacy=privacy)
+    if ref_type == "memory":
+        item = ctx.db.get(Memory, ref_id)
+        layers = set(agent.memory_layers or [])
+        layer_access = (agent.is_system and not layers) or item is not None and item.layer in layers
+        return bool(item and "memory.read" in agent.permissions and item.status == "active"
+                    and layer_access
+                    and context._allowed_project(agent, item.project_id)
+                    and (sensitive_access or item.privacy != "sensitive"))
+    if ref_type == "document":
+        item = ctx.db.get(Document, ref_id)
+        return bool(item and "documents.read" in agent.permissions
+                    and context._allowed_project(agent, item.project_id)
+                    and (item.privacy != "sensitive" or sensitive_access)
+                    and (not external or item.allow_ai))
+    if ref_type == "project":
+        return "projects.read" in agent.permissions and context._allowed_project(agent, ref_id)
+    if ref_type in ("task", "decision"):
+        item = ctx.db.get(Task if ref_type == "task" else Decision, ref_id)
+        return bool(item and "projects.read" in agent.permissions
+                    and context._allowed_project(agent, item.project_id))
+    if ref_type == "conversation":
+        from ..models import Conversation
+        item = ctx.db.get(Conversation, ref_id)
+        return bool(item and "memory.read" in agent.permissions and item.retain
+                    and context._allowed_project(agent, item.project_id))
+    if ref_type == "agent":
+        return "agents.delegate" in agent.permissions
+    # Unlinked concepts inherit visibility from accessible records connected to them.
+    return True
+
+
 # ---------------- builtin implementations ----------------
 
 def _t_search_knowledge(ctx: Ctx, a):
-    from .context import _allowed_project
     skip = [("conversation", ctx.run.conversation_id)] if ctx.run and ctx.run.conversation_id else None
-    hits = indexing.search(ctx.db, a["query"], types=a.get("types") or None, project_id=a.get("project_id"), exclude_refs=skip)
-    return [h for h in hits if _allowed_project(ctx.agent, h["project_id"])]
+    requested_project = a.get("project_id")
+    _require_project_access(ctx, requested_project)
+    external = _external_run(ctx)
+    privacy = settings_svc.get(ctx.db, "privacy")
+    sensitive_access = context._sensitive_access_allowed(ctx.agent, external=external, privacy=privacy)
+    exclude = [] if sensitive_access else ["sensitive"]
+    hits = indexing.search(ctx.db, a["query"], types=a.get("types") or None, project_id=requested_project,
+                           exclude_privacy=exclude, exclude_refs=skip)
+    allowed = []
+    for hit in hits:
+        if not context._allowed_project(ctx.agent, hit["project_id"]):
+            continue
+        if not _can_read_ref(ctx, hit["ref_type"], hit["ref_id"]):
+            continue
+        allowed.append(hit)
+    return allowed
 
 
 def _t_get_memory(ctx: Ctx, a):
     m = ctx.db.get(Memory, a["memory_id"])
-    if not m:
+    if not m or not _can_read_ref(ctx, "memory", m.id):
         return {"error": "not found"}
     return {"id": m.id, "title": m.title, "content": m.content, "type": m.type, "layer": m.layer, "tags": m.tags,
             "status": m.status, "confidence": m.confidence, "source": m.source}
 
 
 def _t_save_memory(ctx: Ctx, a):
+    _require_project_access(ctx, a.get("project_id"), write=True)
     src = [{"source_type": "agent", "source_id": ctx.agent.id if ctx.agent else None,
             "detail": f"run #{ctx.run.id}" if ctx.run else ctx.actor}]
     m = memory.create(ctx.db, {"title": a["title"], "content": a["content"], "type": a.get("type", "fact"),
@@ -188,9 +254,12 @@ def _t_list_projects(ctx: Ctx, a):
 
 
 def _t_list_tasks(ctx: Ctx, a):
+    _require_project_access(ctx, a.get("project_id"))
     q = select(Task).order_by(Task.updated_at.desc()).limit(50)
-    if a.get("project_id"):
+    if a.get("project_id") is not None:
         q = q.where(Task.project_id == a["project_id"])
+    elif ctx.agent and not (ctx.agent.is_system and not ctx.agent.project_ids):
+        q = q.where(Task.project_id.in_(ctx.agent.project_ids))
     if a.get("status"):
         q = q.where(Task.status == a["status"])
     return [{"id": t.id, "title": t.title, "status": t.status, "priority": t.priority, "project_id": t.project_id}
@@ -198,6 +267,7 @@ def _t_list_tasks(ctx: Ctx, a):
 
 
 def _t_create_task(ctx: Ctx, a):
+    _require_project_access(ctx, a.get("project_id"), write=True)
     t = Task(title=a["title"][:300], description=a.get("description", ""), priority=a.get("priority", "medium"),
              project_id=a.get("project_id"), created_by=ctx.actor, status="proposed" if ctx.agent else "todo",
              history=[{"at": datetime.now(timezone.utc).isoformat(), "by": ctx.actor, "event": "created"}])
@@ -214,6 +284,7 @@ def _t_update_task(ctx: Ctx, a):
     t = ctx.db.get(Task, a["task_id"])
     if not t:
         return {"error": "not found"}
+    _require_project_access(ctx, t.project_id, write=True)
     if t.status in ("proposed", "rejected"):
         raise ToolDenied("task has not been approved by the user")
     from ..api.tasks import apply_task_update
@@ -222,6 +293,7 @@ def _t_update_task(ctx: Ctx, a):
 
 
 def _t_record_decision(ctx: Ctx, a):
+    _require_project_access(ctx, a.get("project_id"), write=True)
     d = Decision(title=a["title"][:300], decision=a["decision"], rationale=a.get("rationale", ""),
                  alternatives=a.get("alternatives", []), project_id=a.get("project_id"), source=ctx.actor,
                  agent_ids=[ctx.agent.id] if ctx.agent else [])
@@ -246,7 +318,12 @@ def _t_graph_neighbors(ctx: Ctx, a):
         n = ctx.db.scalar(select(GraphNode).where(GraphNode.label.ilike(f"%{a['label']}%")).limit(1))
     if not n:
         return {"error": "node not found"}
+    if n.ref_type and n.ref_id and not _can_read_ref(ctx, n.ref_type, n.ref_id):
+        return {"error": "node not found"}
     nodes, edges = graph.neighborhood(ctx.db, [n.id], depth=1, limit=40)
+    nodes = [x for x in nodes if not x.ref_type or not x.ref_id or _can_read_ref(ctx, x.ref_type, x.ref_id)]
+    visible = {x.id for x in nodes}
+    edges = [e for e in edges if e.source_id in visible and e.target_id in visible]
     lab = {x.id: f"{x.kind}:{x.label}" + (f" [{x.ref_type}#{x.ref_id}]" if x.ref_id else "") for x in nodes}
     return {"node": lab[n.id], "relationships": [f"{lab[e.source_id]} -{e.rel}-> {lab[e.target_id]}" for e in edges]}
 
@@ -256,6 +333,10 @@ def _t_link_entities(ctx: Ctx, a):
     t = _node(ctx, a.get("target_type"), a.get("target_id"), a.get("target_label"))
     if not s or not t:
         return {"error": "source or target not found"}
+    if s.ref_type and s.ref_id and not _can_read_ref(ctx, s.ref_type, s.ref_id):
+        raise ToolDenied("agent cannot link a record outside its access scope")
+    if t.ref_type and t.ref_id and not _can_read_ref(ctx, t.ref_type, t.ref_id):
+        raise ToolDenied("agent cannot link a record outside its access scope")
     e = graph.link(ctx.db, s, t, a["relation"], created_by=ctx.actor, confidence=0.8)
     events.log(ctx.db, "graph.linked", f"{s.label} -{a['relation'].upper()}-> {t.label}", actor=ctx.actor)
     return {"edge_id": e.id if e else None}
@@ -272,9 +353,12 @@ def _t_codebase_query(ctx: Ctx, a):
 
 
 def _t_list_decisions(ctx: Ctx, a):
+    _require_project_access(ctx, a.get("project_id"))
     q = select(Decision).order_by(Decision.decided_at.desc()).limit(30)
-    if a.get("project_id"):
+    if a.get("project_id") is not None:
         q = q.where(Decision.project_id == a["project_id"])
+    elif ctx.agent and not (ctx.agent.is_system and not ctx.agent.project_ids):
+        q = q.where(Decision.project_id.in_(ctx.agent.project_ids))
     return [{"id": d.id, "title": d.title, "decision": d.decision, "rationale": d.rationale[:300], "project_id": d.project_id,
              "decided_at": d.decided_at.date().isoformat()} for d in ctx.db.scalars(q)]
 

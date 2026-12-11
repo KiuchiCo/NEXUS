@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import events
-from ..models import Conversation, Decision, Document, Memory, Project, Task
+from ..models import Conversation, Decision, Document, Memory, Project, Task, TaskVerification
 from ..security import redact
 from . import documents, graph, memory, naming, records, settings_svc
 
@@ -177,7 +177,13 @@ def _apply(db, payload, steps, made, *, actor, note, detail, pid, stamp, src) ->
                 changes = {"status": status} if item.get("status") else {}
                 if item.get("notes"):
                     changes["notes"] = f"{t.notes}\n{redact(item['notes'])}".strip()
-                apply_task_update(db, t, changes, actor)
+                importing_done = status == "done" and t.status != "done"
+                if importing_done:
+                    db.add(TaskVerification(task_id=t.id, outcome="unverified",
+                        evidence=f"Historical 'done' state imported from session: {note}. The source state was retained without treating it as independently verified.",
+                        criteria_snapshot=t.criteria or ""))
+                    db.flush()
+                apply_task_update(db, t, changes, actor, allow_unverified_import=importing_done)
             else:
                 t = Task(title=redact(title)[:300], description=redact(item.get("description", "")), status=status,
                          priority=item.get("priority", "medium"), project_id=pid, created_by=actor, criteria=redact(item.get("criteria", "")),
@@ -186,6 +192,10 @@ def _apply(db, payload, steps, made, *, actor, note, detail, pid, stamp, src) ->
                     t.completed_at, t.progress = datetime.now(timezone.utc), 100
                 db.add(t)
                 db.flush()
+                if status == "done":
+                    db.add(TaskVerification(task_id=t.id, outcome="unverified",
+                        evidence=f"Historical 'done' state imported from session: {note}. The source state was retained without treating it as independently verified.",
+                        criteria_snapshot=t.criteria or ""))
                 records.sync(db, t)
                 events.log(db, "task.created", f"Task imported: {t.title}", entity_type="task", entity_id=t.id, actor=actor)
             step["id"], step["naming"] = t.id, naming.result_for(t)

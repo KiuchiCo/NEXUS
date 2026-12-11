@@ -35,17 +35,17 @@ export default function Login({ onAuthed }: { onAuthed: (token: string) => void 
         </svg>
         <div className="relative flex h-full flex-col justify-end p-14">
           <div className="max-w-md">
-            <div className="mb-4 font-semibold text-[15px] tracking-[0.2em] text-accent">NEXUS</div>
+            <div className="mb-4 font-semibold text-[15px] tracking-[0.2em] text-accent">J.A.R.V.I.S.</div>
             <h1 className="font-serif text-[44px] leading-[1.08]">Tell it once.<br /><em className="text-ink-2">It remembers.</em></h1>
             <p className="mt-5 text-[15px] leading-relaxed text-ink-2">
-              NEXUS is your private AI workspace. Save facts, decisions, documents and projects, then ask questions about them in plain English. Every answer shows where it came from.
+              Your personal AI assistant, powered by the NEXUS Intelligence Core. Save facts, decisions, documents and projects, then ask J.A.R.V.I.S. about them in plain English. Every answer shows where it came from.
             </p>
           </div>
         </div>
       </section>
       <section className="flex items-center justify-center p-6">
         <form onSubmit={submit} className="w-full max-w-sm">
-          <h2 className="font-serif text-[28px]">{setup ? 'Create your NEXUS' : 'Welcome back'}</h2>
+          <h2 className="font-serif text-[28px]">{setup ? 'Set up J.A.R.V.I.S.' : 'Welcome back'}</h2>
           <p className="mb-7 mt-1 text-[13.5px] text-muted">
             {setup ? 'Set up the owner account. It protects your memory, agents and stored credentials.' : 'Sign in to your intelligence workspace.'}
           </p>

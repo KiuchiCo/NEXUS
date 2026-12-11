@@ -48,6 +48,9 @@ Every user-facing record goes through `records.sync()`: it upserts a graph node,
 
 ## Memory system
 
+J.A.R.V.I.S. is the user-facing assistant and orchestrator. NEXUS is its underlying intelligence core; this naming
+does not introduce a second memory store or change storage ownership.
+
 - **Layers:** working memory (the current session's messages, never indexed when a session is not retained),
   episodic (runs, completed tasks, calendar events; written automatically), semantic (facts, preferences,
   knowledge), procedural (instructions, workflows), project (project-scoped context), and graph memory (edges).
@@ -147,20 +150,40 @@ is stored and pushed over WebSocket. `delegate_to_agent` runs a child agent sync
 `max_delegation_depth` (2) and `max_delegations_per_run` (4); an agent cannot delegate to itself. Completed
 top-level runs record an episodic memory and trigger extraction.
 
+Custom agents follow a versioned lifecycle: proposed → configured → policy-validated → isolated smoke-tested →
+approved → active. New registrations are paused with no tools, permissions, project scopes or memory layers. The smoke
+test is provider-backed but receives no user context and no production tools; its run does not write episodic memory
+or trigger extraction. Approval is bound to the configuration version. Editing an active or approved agent pauses it,
+increments its version and clears the approval. This is a minimal runtime gate, not a substitute for the broader
+capability, security and reliability evaluation still required for production readiness.
+Lifecycle endpoints require an authenticated NEXUS user. The current single-owner authentication model has no separate
+administrator role, so multi-user role-based approval is still a deployment prerequisite.
+
+Conversations retain an optional active `agent_id`. The Intelligence workspace can switch that identity and return to
+J.A.R.V.I.S.; each change is validated against the active registry and recorded as an `agent.handover` activity event.
+Prior messages and runs keep their own author identity. This is a text-interface handover; it does not claim voice
+summoning or transition animations.
+
 Tools are registered in the `tools` table (built-ins plus discovered MCP tools). `tools.execute()` checks that
 the tool is enabled, that the agent has it, and that the agent has the permission. Consequential tools create an
-`approval` instead of running; the user (optionally after a Security Agent review) approves or rejects it.
+`approval` instead of running; the user (optionally after a S.E.N.T.R.Y. security review) approves or rejects it.
 
-Agents: Orchestrator, Research, Memory, Coding (`codebase_query` via Graphify), Planning, Data, Integration,
-Project, Analyst, Execution, Security. Code-defined agents stay in sync with `seed.py` until a user edits them.
+Primary roster: J.A.R.V.I.S. (`orchestrator`), E.D.I.T.H. (`research`), K.A.R.E.N. (`coding`, `codebase_query` via
+Graphify), F.R.I.D.A.Y. (`planning`), D.U.M-E. (`execution`), S.E.N.T.R.Y. (`security`), V.I.S.I.O.N. (`analyst`)
+and U.L.T.R.O.N. (`data`). Memory, integration and project agents remain supporting specialists. The internal slugs
+stay stable so persisted agent runs retain their existing references. Code-defined agents stay in sync with `seed.py`
+until a user edits them.
 
 ## Model providers
 
 Adapters: Anthropic (official SDK, explicit base URL and key, server-side refusal fallbacks on supported models,
 thinking blocks replayed unchanged), OpenAI and OpenAI-compatible including Ollama (Chat Completions with tool
 calls), and Google Gemini (REST with thought-signature replay). Retries with backoff on 429/5xx. Routing order:
-the agent's own model, then the routing provider's fast or complex model by request size and intent, then the
-provider default.
+the agent's own model, then a deterministic easy/standard/hard assessment, then the configured lane or provider
+default. The assessment records a score, evidence factors, reason and heuristic confidence in the run context and
+context preview. The easy lane can fall back to the legacy fast model; standard and hard lanes fall back to the
+provider default. Provider model IDs remain configurable; automatic verified-reasoning retries, durable escalation
+history and cost budgets remain migration work.
 
 ## Workflows
 

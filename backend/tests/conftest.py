@@ -1,6 +1,7 @@
 """Tests run against the real Postgres+pgvector `nexus_test` database (docker compose up -d db),
 with deterministic hash embeddings and a scripted fake LLM so no model or key is needed."""
 import os
+from contextlib import nullcontext
 
 os.environ.update(
     NEXUS_DATABASE_URL=os.environ.get("NEXUS_TEST_DATABASE_URL", "postgresql+psycopg://nexus:nexus@127.0.0.1:5433/nexus_test"),
@@ -53,8 +54,9 @@ class FakeLLM:
     def __init__(self, script):
         self.script, self.calls = list(script), []
 
-    def __call__(self, p, model, system, messages, tools):
-        self.calls.append({"system": system, "messages": messages, "tools": [t["name"] for t in tools]})
+    def __call__(self, p, model, system, messages, tools, max_output_tokens=4096, *, retry_transport=True, before_request=None):
+        with before_request() if before_request is not None else nullcontext():
+            self.calls.append({"system": system, "messages": messages, "tools": [t["name"] for t in tools]})
         nxt = self.script.pop(0) if self.script else {"text": "done"}
         calls = [{"id": f"c{i}", "name": n, "args": a} for i, (n, a) in enumerate(nxt.get("tools", []))]
         return {"text": nxt.get("text", ""), "tool_calls": calls, "raw": None, "raw_kind": None, "usage": {"in": 10, "out": 5}}

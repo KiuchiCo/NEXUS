@@ -1,6 +1,7 @@
-# NEXUS — instructions for AI coding sessions
+# J.A.R.V.I.S. / NEXUS — instructions for AI coding sessions
 
-NEXUS is a FastAPI + PostgreSQL/pgvector backend (`backend/nexus`) and a React 19 + Vite + Tailwind 4 frontend
+J.A.R.V.I.S. is the user-facing assistant. NEXUS is its FastAPI + PostgreSQL/pgvector intelligence core
+(`backend/nexus`) with a React 19 + Vite + Tailwind 4 frontend
 (`frontend/src`). See README.md, docs/ARCHITECTURE.md and GRAPHIFY_GUIDE.md.
 
 ## Mandatory Graphify-first workflow

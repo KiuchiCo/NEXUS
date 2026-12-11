@@ -1,9 +1,10 @@
-# NEXUS — Intelligence & Memory OS
+# J.A.R.V.I.S. — Personal AI Operating System
 
-NEXUS is a personal multi-agent intelligence platform with one shared, persistent brain. Projects, tasks,
+J.A.R.V.I.S. is the central assistant and orchestrator, powered by the NEXUS Intelligence Core. NEXUS remains the
+memory, retrieval and knowledge-graph subsystem. Projects, tasks,
 decisions, documents, conversations and memories live in PostgreSQL + pgvector, are mirrored into a runtime
-knowledge graph, and are retrieved (semantic + full-text + graph) into the context of eleven configurable
-agents. A Graphify codebase graph maps the NEXUS source itself for development sessions and the Coding Agent.
+knowledge graph, and are retrieved (semantic + full-text + graph) into the context of J.A.R.V.I.S. and its named
+specialists. A Graphify codebase graph maps the NEXUS source itself for development sessions and K.A.R.E.N.
 
 ![stack](https://img.shields.io/badge/FastAPI-Postgres%20%2B%20pgvector-8b5cf6) ![ui](https://img.shields.io/badge/React%2019-Vite%20%2B%20Tailwind%204-8b5cf6)
 
@@ -78,11 +79,11 @@ encrypted at rest and never returned to the browser.
 | Module | What it does |
 |---|---|
 | Home | First-run “Start here” guide, then a live dashboard: command bar with inline grounded answers, approvals waiting for you, *Needs attention* (deadlines, blockers, failures, reviews), metrics, 3D knowledge-graph preview, agents, system health, activity, projects |
-| Intelligence | Where your work stands: overview figures, project health with its reasons, the Action Centre (complete, approve, retry, snooze, dismiss), daily/weekly/project briefings, **Resume work** (continuation records agents pick up), the **planner** (objective → reviewed plan → tasks), recommendations you can dismiss, and Ask NEXUS sessions with context inspection |
+| Intelligence | Where your work stands: overview figures, project health with its reasons, the Action Centre (complete, approve, retry, snooze, dismiss), daily/weekly/project briefings, **Resume work** (continuation records agents pick up), the **planner** (objective → reviewed plan → tasks), recommendations you can dismiss, and Ask J.A.R.V.I.S. sessions with context inspection |
 | Memory | Layers (episodic / semantic / procedural / project), custom categories, provenance, version history, verify, split, archive/restore, usage by agents, import (Markdown, text, JSON, CSV) with duplicate preview, automatic archiving on expiry, consolidation (duplicates, conflicts, outdated) |
 | Knowledge Graph | Interactive Cytoscape graph of runtime knowledge **and** the Graphify codebase graph; filters, search, neighbourhood expansion, path finding, manual relationships |
 | Projects / Tasks / Decisions / Documents | Project health, briefings and planning per project; tasks with dependencies (“waiting on”), completion criteria, AI breakdown into suggested subtasks and “run with agent” with review; decision log with status, review dates, risks, preserved history, AI analysis and follow-up tasks; documents (PDF, DOCX, text, code) with semantic search, summaries, memory and task extraction |
-| Agents | 11 agents (Orchestrator, Research, Memory, Coding, Planning, Data, Integration, Project, Analyst, Execution, Security), per-agent model, tools, permissions, project and memory scope; runs with full traces, the exact context each run saw, retry, save-as-research, and measured performance (duration, tools, approvals, retries, tasks completed) |
+| Agent HQ | J.A.R.V.I.S. plus seven named specialists (F.R.I.D.A.Y., E.D.I.T.H., K.A.R.E.N., D.U.M-E., S.E.N.T.R.Y., V.I.S.I.O.N., U.L.T.R.O.N.) and supporting memory, project and integration agents; per-agent model, tools, permissions, project and memory scope; full run traces and measured performance |
 | Automations | Describe one in plain words or start from a template; manual / scheduled / event triggers, validated conditions, actions (tasks, memory, agents, tools, integrations, project updates, Graphify updates) with approval gates |
 | Connections | GitHub, Notion, Google Drive, Google Calendar, Slack, IMAP email, local files; MCP servers; tool registry with approval toggles |
 | Settings | Providers and routing, memory and retrieval, agent limits, Graphify, privacy, access tokens for external agents, notifications, data export, live system diagnostics with a fix for each problem |
@@ -138,10 +139,18 @@ cd backend && uv run pytest          # 91 tests against the real Postgres/pgvect
 cd frontend && npx vitest run && npx tsc -b
 ```
 
+## J.A.R.V.I.S. migration
+
+The first migration slice keeps the existing NEXUS schema, memory records, IDs, embeddings, graph and project links in
+place. The orchestrator and primary specialists now have their J.A.R.V.I.S. identities while retaining their
+existing internal slugs and run history. See [docs/JARVIS_MIGRATION.md](docs/JARVIS_MIGRATION.md) for the capability
+audit, preservation gates and remaining rollout work. No memory conversion or production cutover has occurred.
+
 ## Documentation
 
 - [docs/MOBILE.md](docs/MOBILE.md) — iPhone access, Home Screen install, notifications, troubleshooting
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — architecture, database, memory, retrieval, agents, security, integrations, limitations
+- [docs/JARVIS_MIGRATION.md](docs/JARVIS_MIGRATION.md) — NEXUS capability audit, migration decisions and memory-preservation gates
 - [GRAPHIFY_GUIDE.md](GRAPHIFY_GUIDE.md) — Graphify installation, update pipeline, queries and the development workflow
 - [CLAUDE.md](CLAUDE.md) — rules for AI coding sessions in this repository
 - API reference: http://localhost:8000/docs (OpenAPI)
